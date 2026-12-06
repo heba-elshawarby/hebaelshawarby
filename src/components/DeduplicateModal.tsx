@@ -7,9 +7,7 @@ import {
 } from '../utils/deduplication';
 import {
   recordDeletedMedicineIds,
-  deleteMedicineRemote,
-  updateMedicineRemote,
-  saveLocalInventory
+  saveInventoryToCloud
 } from '../services/api';
 import {
   AlertTriangle,
@@ -102,25 +100,15 @@ export const DeduplicateModal: React.FC<DeduplicateModalProps> = ({
       const {
         cleanedMedicines,
         deletedIds,
-        updatedPrimaries,
         removedDuplicatesCount
       } = deduplicateMedicinesList(medicines, groupsToClean);
 
-      // 1. Update React state and local storage immediately
+      // 1. Persist cleaned inventory permanently to Firestore & local cache
+      await saveInventoryToCloud(cleanedMedicines);
       onUpdateMedicines(cleanedMedicines);
-      saveLocalInventory(cleanedMedicines);
 
-      // 2. Permanently record deleted IDs so they never return upon fetch or refresh
+      // 2. Record deleted IDs locally
       recordDeletedMedicineIds(deletedIds);
-
-      // 3. Remote deletions and updates in background
-      deletedIds.forEach((id) => {
-        deleteMedicineRemote(id);
-      });
-
-      updatedPrimaries.forEach((primary) => {
-        updateMedicineRemote(primary);
-      });
 
       const msg = `تم بنجاح كشف وحذف ${removedDuplicatesCount} صنف مكرر ودمج كمياتها في المخزون والسحابة! 🧹✨`;
       onSuccessMessage(msg);

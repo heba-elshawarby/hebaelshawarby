@@ -50,14 +50,32 @@
     },
     "PharmacySetting": {
       "title": "PharmacySetting",
-      "description": "Public store configuration (name, phone, whatsapp, address)",
+      "description": "Store configuration, inventory metadata, and hashed admin credentials",
       "type": "object",
       "properties": {
         "name": { "type": "string", "maxLength": 200 },
         "phone": { "type": "string", "maxLength": 30 },
         "whatsapp": { "type": "string", "maxLength": 30 },
-        "address": { "type": "string", "maxLength": 500 }
+        "address": { "type": "string", "maxLength": 500 },
+        "source": { "type": "string", "maxLength": 40 },
+        "total_count": { "type": "number" },
+        "chunk_count": { "type": "number" },
+        "owner_hash": { "type": "string", "maxLength": 180 },
+        "pharmacist_hash": { "type": "string", "maxLength": 180 },
+        "has_custom_owner": { "type": "boolean" },
+        "updated_at": { "type": "string", "maxLength": 60 }
       }
+    },
+    "InventoryChunk": {
+      "title": "InventoryChunk",
+      "description": "Sharded catalog chunk holding up to 400 medicine items",
+      "type": "object",
+      "properties": {
+        "index": { "type": "number" },
+        "items": { "type": "array" },
+        "updated_at": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["index", "items", "updated_at"]
     }
   },
   "firestore": {
@@ -75,7 +93,11 @@
     },
     "/pharmacy_settings/{settingId}": {
       "schema": { "$ref": "entities/PharmacySetting" },
-      "description": "Pharmacy contact details and metadata"
+      "description": "Pharmacy contact details, inventory metadata, and hashed admin auth"
+    },
+    "/inventory_chunks/{chunkId}": {
+      "schema": { "$ref": "entities/InventoryChunk" },
+      "description": "Chunked pharmacy medicine inventory imported or edited by admin"
     }
   }
 }

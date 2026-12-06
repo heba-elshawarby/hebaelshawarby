@@ -103,11 +103,11 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={onDownloadApp || onOpenInstall}
-                className="flex items-center gap-1.5 text-xs sm:text-sm font-black text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 border border-emerald-400 px-3.5 py-2 rounded-xl transition-all cursor-pointer shadow-md active:scale-95"
+                className="flex items-center gap-1.5 text-xs sm:text-sm font-black text-white bg-[#0d9488] hover:bg-[#0f766e] border border-[#0f766e] px-3.5 py-2 rounded-xl transition-all cursor-pointer shadow-md active:scale-95"
                 title="تحميل التطبيق مباشرة على جهازك"
               >
                 <Download className="w-4 h-4 text-white" />
-                <span className="font-bold">حمل التطبيق</span>
+                <span className="font-bold whitespace-nowrap">حمل التطبيق</span>
               </button>
             )}
 

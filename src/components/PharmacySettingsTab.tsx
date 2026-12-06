@@ -22,6 +22,7 @@ import {
   Crown
 } from 'lucide-react';
 import { getPharmacyLogo, savePharmacyLogo } from '../services/api';
+import { fetchAdminAuthState, changeAdminPasswords } from '../services/adminAuth';
 import { DEFAULT_PHARMACY_LOGO } from '../constants/logo';
 
 export const PharmacySettingsTab: React.FC = () => {
@@ -44,16 +45,25 @@ export const PharmacySettingsTab: React.FC = () => {
     return localStorage.getItem('shawarbi_pharmacy_address') || 'شارع الصيدلية الرئيسي - خدمة 24 ساعة';
   });
 
-  // Admin PIN Codes
-  const [ownerPin, setOwnerPin] = useState(() => {
-    return localStorage.getItem('pharmacy_owner_pin') || '1234';
-  });
-  const [pharmacistPin, setPharmacistPin] = useState(() => {
-    return localStorage.getItem('pharmacy_pharmacist_pin') || '2222';
-  });
-  const [showOwnerPin, setShowOwnerPin] = useState(false);
-  const [showPharmacistPin, setShowPharmacistPin] = useState(false);
+  // Admin Custom Password Management
+  const [hasPharmacistPass, setHasPharmacistPass] = useState(false);
+  const [currentOwnerPassword, setCurrentOwnerPassword] = useState('');
+  const [newOwnerPassword, setNewOwnerPassword] = useState('');
+  const [confirmNewOwnerPassword, setConfirmNewOwnerPassword] = useState('');
+  const [newPharmacistPassword, setNewPharmacistPassword] = useState('');
+  const [clearPharmacistPassword, setClearPharmacistPassword] = useState(false);
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [savingPasswords, setSavingPasswords] = useState(false);
+  const [pinError, setPinError] = useState('');
   const [pinSuccess, setPinSuccess] = useState(false);
+
+  useEffect(() => {
+    fetchAdminAuthState().then((cfg) => {
+      if (cfg) {
+        setHasPharmacistPass(Boolean(cfg.pharmacist_hash));
+      }
+    });
+  }, []);
 
   const clientUrl = window.location.origin + '/';
   const adminUrl = window.location.origin + '/#admin';
@@ -98,28 +108,56 @@ export const PharmacySettingsTab: React.FC = () => {
     setTimeout(() => setSaveSuccess(false), 4000);
   };
 
-  const handleSavePins = (e: React.FormEvent) => {
+  const handleSavePins = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanOwnerPin = ownerPin.trim();
-    const cleanPharmPin = pharmacistPin.trim();
+    setPinError('');
+    setPinSuccess(false);
 
-    if (!cleanOwnerPin) {
-      alert('يرجى تحديد رمز مرور لصاحب الصيدلية.');
-      return;
-    }
-    if (!cleanPharmPin) {
-      alert('يرجى تحديد رمز مرور للصيدلي.');
-      return;
-    }
-    if (cleanOwnerPin === cleanPharmPin) {
-      alert('تنبيه: يجب أن تكون كلمة مرور صاحب الصيدلية مختلفة عن كلمة مرور الصيدلي لضمان الفصل بين الصلاحيات.');
+    if (!currentOwnerPassword.trim()) {
+      setPinError('يرجى إدخال كلمة مرور صاحب الصيدلية الحالية للتأكيد.');
       return;
     }
 
-    localStorage.setItem('pharmacy_owner_pin', cleanOwnerPin);
-    localStorage.setItem('pharmacy_pharmacist_pin', cleanPharmPin);
-    setPinSuccess(true);
-    setTimeout(() => setPinSuccess(false), 4500);
+    if (newOwnerPassword.trim()) {
+      if (newOwnerPassword.trim().length < 6) {
+        setPinError('يجب أن تتكون كلمة مرور صاحب الصيدلية الجديدة من 6 أحرف أو أرقام على الأقل.');
+        return;
+      }
+      if (newOwnerPassword.trim() !== confirmNewOwnerPassword.trim()) {
+        setPinError('كلمة المرور الجديدة وتأكيدها غير متطابقتين.');
+        return;
+      }
+    }
+
+    if (!newOwnerPassword.trim() && !newPharmacistPassword.trim() && !clearPharmacistPassword) {
+      setPinError('يرجى كتابة كلمة مرور جديدة لصاحب الصيدلية أو للصيدلي لتحديثها.');
+      return;
+    }
+
+    setSavingPasswords(true);
+    try {
+      const updated = await changeAdminPasswords({
+        currentOwnerPassword,
+        newOwnerPassword: newOwnerPassword.trim() || undefined,
+        pharmacistPassword: clearPharmacistPassword
+          ? null
+          : newPharmacistPassword.trim()
+          ? newPharmacistPassword.trim()
+          : undefined
+      });
+      setHasPharmacistPass(Boolean(updated.pharmacist_hash));
+      setCurrentOwnerPassword('');
+      setNewOwnerPassword('');
+      setConfirmNewOwnerPassword('');
+      setNewPharmacistPassword('');
+      setClearPharmacistPassword(false);
+      setPinSuccess(true);
+      setTimeout(() => setPinSuccess(false), 5000);
+    } catch (err: any) {
+      setPinError(err?.message || 'تعذر تحديث كلمة المرور. تأكد من كلمة المرور الحالية.');
+    } finally {
+      setSavingPasswords(false);
+    }
   };
 
   const copyToClipboard = (text: string, key: string) => {
@@ -143,13 +181,13 @@ export const PharmacySettingsTab: React.FC = () => {
         </div>
       )}
 
-      {/* Alert banner on pin save */}
+      {/* Alert banner on password save */}
       {pinSuccess && (
-        <div className="bg-gradient-to-r from-amber-500 to-emerald-600 text-white p-4 rounded-2xl shadow-lg flex items-center justify-between animate-fadeIn">
+        <div className="bg-[#059669] text-white p-4 rounded-2xl shadow-lg flex items-center justify-between">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-5 h-5 flex-shrink-0" />
             <span className="font-bold text-sm">
-              تم تحديث وحفظ كلمات المرور بنجاح! كلمة صاحب الصيدلية ({ownerPin}) وكلمة الصيدلي ({pharmacistPin}).
+              تم تحديث وحفظ كلمة مرور لوحة الإدارة بنجاح وبشكل مشفر!
             </span>
           </div>
           <span className="text-xs bg-white/20 px-2 py-1 rounded-lg font-bold">تم الحفظ 🔒</span>
@@ -412,141 +450,160 @@ export const PharmacySettingsTab: React.FC = () => {
         </form>
       </div>
 
-      {/* SECTION 4: SECURITY & ROLE PIN CODES */}
+      {/* SECTION 4: SECURITY & CUSTOM PASSWORDS */}
       <div className="bg-white border-2 border-amber-300 rounded-3xl p-6 sm:p-8 shadow-sm">
         <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
           <h2 className="text-xl font-black text-gray-900 flex items-center gap-2">
             <ShieldCheck className="w-6 h-6 text-amber-500" />
-            <span>صلاحيات وكلمات مرور لوحة التحكم (PIN Codes)</span>
+            <span>حماية وتغيير كلمة مرور لوحة الإدارة</span>
           </h2>
-          <span className="bg-amber-100 text-amber-900 text-xs font-bold px-3 py-1 rounded-full border border-amber-200">
-            أمان النظام وفصل الصلاحيات
+          <span className="bg-emerald-100 text-emerald-900 text-xs font-bold px-3 py-1 rounded-full border border-emerald-200">
+            حماية مخصصة مشفرة 🔒
           </span>
         </div>
-        <p className="text-xs text-gray-500 mb-6 leading-relaxed">
-          يمكنك تحديد كلمتي مرور منفصلتين: واحدة لصاحب الصيدلية تمنح تحكماً شاملاً (إضافة، تعديل، حذف، رفع إكسيل)، وواحدة للصيدلي تتيح استعراض ومتابعة الطلبات والمخزون فقط دون إمكانية التعديل أو الحذف.
+        <p className="text-xs text-gray-500 mb-5 leading-relaxed">
+          لوحة الإدارة محمية بكلمة المرور الخاصة بك. يمكنك تغيير كلمة مرور صاحب الصيدلية في أي وقت، أو تعيين كلمة مرور منفصلة للصيدلي المساعد للاستعراض فقط.
         </p>
 
-        <form onSubmit={handleSavePins} className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Owner PIN Card */}
-            <div className="bg-amber-50/60 border border-amber-200/80 rounded-2xl p-5 flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <span className="w-8 h-8 rounded-xl bg-amber-400 text-gray-950 flex items-center justify-center font-bold text-sm shadow-xs">
-                      👑
-                    </span>
-                    <span className="font-black text-sm text-gray-900">كلمة مرور صاحب الصيدلية</span>
-                  </div>
-                  <span className="text-[10px] bg-amber-200/70 text-amber-900 font-bold px-2 py-0.5 rounded-md">
-                    صلاحيات كاملة
+        {pinError && (
+          <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700">
+            {pinError}
+          </div>
+        )}
+
+        <form onSubmit={handleSavePins} className="space-y-5">
+          {/* Current Password verification */}
+          <div className="bg-gray-50 border border-gray-200 rounded-2xl p-4">
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-black text-gray-800">
+                كلمة مرور صاحب الصيدلية الحالية <span className="text-rose-600">*</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowPasswords(!showPasswords)}
+                className="text-xs font-bold text-[#0755b8] hover:underline cursor-pointer flex items-center gap-1"
+              >
+                {showPasswords ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{showPasswords ? 'إخفاء الحقول' : 'إظهار الحقول'}</span>
+              </button>
+            </div>
+            <div className="flex items-center gap-2 border border-gray-300 rounded-xl px-3 py-2 bg-white">
+              <Lock className="w-4 h-4 text-gray-500" />
+              <input
+                type={showPasswords ? 'text' : 'password'}
+                value={currentOwnerPassword}
+                onChange={(e) => setCurrentOwnerPassword(e.target.value)}
+                placeholder="أدخل كلمة المرور الحالية للتأكيد"
+                className="w-full text-sm outline-none bg-transparent"
+                dir="ltr"
+                required
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {/* Owner New Password Card */}
+            <div className="bg-amber-50/60 border border-amber-200/80 rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-8 h-8 rounded-xl bg-amber-400 text-gray-950 flex items-center justify-center font-bold text-sm shadow-xs">
+                    <Crown className="w-4 h-4" />
                   </span>
+                  <span className="font-black text-sm text-gray-900">تغيير كلمة مرور صاحب الصيدلية</span>
                 </div>
-                <p className="text-xs text-gray-600 mb-4 leading-normal">
-                  تتيح إضافة أصناف جديدة، تعديل فوري للأسعار والكميات في الجدول، حذف الأدوية، رفع ملف الإكسيل، وتعديل إعدادات وكلمات مرور الصيدلية.
-                </p>
+                <span className="text-[10px] bg-amber-200/70 text-amber-900 font-bold px-2 py-0.5 rounded-md">
+                  صلاحيات كاملة
+                </span>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1.5">
-                  رمز المرور الحالي لصاحب الصيدلية (PIN)
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  كلمة المرور الجديدة (6 أحرف فأكثر)
                 </label>
-                <div className="flex items-center gap-2 border border-amber-300 rounded-xl px-3 py-2 bg-white shadow-2xs">
-                  <Lock className="w-4 h-4 text-amber-600" />
-                  <input
-                    type={showOwnerPin ? 'text' : 'password'}
-                    value={ownerPin}
-                    onChange={(e) => setOwnerPin(e.target.value)}
-                    placeholder="افتراضي: 1234"
-                    className="w-full text-sm font-mono outline-none bg-transparent"
-                    dir="ltr"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowOwnerPin(!showOwnerPin)}
-                    className="text-gray-400 hover:text-gray-600 cursor-pointer p-1"
-                    title={showOwnerPin ? 'إخفاء' : 'إظهار'}
-                  >
-                    {showOwnerPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-                <div className="flex items-center justify-between mt-1.5 text-[11px] text-gray-500">
-                  <span>الافتراضي: 1234</span>
-                  <button
-                    type="button"
-                    onClick={() => setOwnerPin('1234')}
-                    className="text-amber-700 hover:underline cursor-pointer"
-                  >
-                    استعادة 1234
-                  </button>
-                </div>
+                <input
+                  type={showPasswords ? 'text' : 'password'}
+                  value={newOwnerPassword}
+                  onChange={(e) => setNewOwnerPassword(e.target.value)}
+                  placeholder="اتركه فارغاً للإبقاء على الحالية"
+                  className="w-full text-sm border border-amber-300 rounded-xl px-3 py-2 bg-white outline-none"
+                  dir="ltr"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  تأكيد كلمة المرور الجديدة
+                </label>
+                <input
+                  type={showPasswords ? 'text' : 'password'}
+                  value={confirmNewOwnerPassword}
+                  onChange={(e) => setConfirmNewOwnerPassword(e.target.value)}
+                  placeholder="أعد كتابة كلمة المرور الجديدة"
+                  className="w-full text-sm border border-amber-300 rounded-xl px-3 py-2 bg-white outline-none"
+                  dir="ltr"
+                />
               </div>
             </div>
 
-            {/* Pharmacist PIN Card */}
-            <div className="bg-sky-50/60 border border-sky-200/80 rounded-2xl p-5 flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <span className="w-8 h-8 rounded-xl bg-sky-500 text-white flex items-center justify-center font-bold text-sm shadow-xs">
-                      👨‍⚕️
-                    </span>
-                    <span className="font-black text-sm text-gray-900">كلمة مرور الصيدلي</span>
-                  </div>
-                  <span className="text-[10px] bg-sky-100 text-sky-800 font-bold px-2 py-0.5 rounded-md">
-                    استعراض فقط 👁️
+            {/* Pharmacist Password Card */}
+            <div className="bg-sky-50/60 border border-sky-200/80 rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-8 h-8 rounded-xl bg-sky-500 text-white flex items-center justify-center font-bold text-sm shadow-xs">
+                    <Key className="w-4 h-4" />
                   </span>
+                  <span className="font-black text-sm text-gray-900">كلمة مرور الصيدلي (اختياري)</span>
                 </div>
-                <p className="text-xs text-gray-600 mb-4 leading-normal">
-                  تتيح للصيدلي استعراض طلبات العملاء وقبولها، والبحث في دليل المخزون والبدائل، ولكن <b>لا تسمح</b> بتعديل الأسعار أو حذف وإضافة أصناف.
-                </p>
+                <span className="text-[10px] bg-sky-100 text-sky-800 font-bold px-2 py-0.5 rounded-md">
+                  {hasPharmacistPass ? 'مفعلة ✅' : 'غير مفعلة'}
+                </span>
               </div>
 
+              <p className="text-xs text-gray-600 leading-normal">
+                تتيح للصيدلي استعراض الطلبات والمخزون فقط بدون صلاحية تعديل الأسعار أو الحذف أو الإعدادات.
+              </p>
+
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1.5">
-                  رمز المرور الحالي للصيدلي (PIN)
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  تعيين / تغيير كلمة مرور الصيدلي
                 </label>
-                <div className="flex items-center gap-2 border border-sky-300 rounded-xl px-3 py-2 bg-white shadow-2xs">
-                  <Lock className="w-4 h-4 text-sky-600" />
-                  <input
-                    type={showPharmacistPin ? 'text' : 'password'}
-                    value={pharmacistPin}
-                    onChange={(e) => setPharmacistPin(e.target.value)}
-                    placeholder="افتراضي: 2222"
-                    className="w-full text-sm font-mono outline-none bg-transparent"
-                    dir="ltr"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPharmacistPin(!showPharmacistPin)}
-                    className="text-gray-400 hover:text-gray-600 cursor-pointer p-1"
-                    title={showPharmacistPin ? 'إخفاء' : 'إظهار'}
-                  >
-                    {showPharmacistPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-                <div className="flex items-center justify-between mt-1.5 text-[11px] text-gray-500">
-                  <span>الافتراضي: 2222</span>
-                  <button
-                    type="button"
-                    onClick={() => setPharmacistPin('2222')}
-                    className="text-sky-700 hover:underline cursor-pointer"
-                  >
-                    استعادة 2222
-                  </button>
-                </div>
+                <input
+                  type={showPasswords ? 'text' : 'password'}
+                  value={newPharmacistPassword}
+                  disabled={clearPharmacistPassword}
+                  onChange={(e) => setNewPharmacistPassword(e.target.value)}
+                  placeholder="4 أحرف أو أرقام على الأقل"
+                  className="w-full text-sm border border-sky-300 rounded-xl px-3 py-2 bg-white outline-none disabled:bg-gray-100"
+                  dir="ltr"
+                />
               </div>
+
+              {hasPharmacistPass && (
+                <label className="flex items-center gap-2 text-xs font-bold text-rose-700 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={clearPharmacistPassword}
+                    onChange={(e) => setClearPharmacistPassword(e.target.checked)}
+                    className="rounded"
+                  />
+                  <span>إلغاء دخول الصيدلي المساعد نهائياً</span>
+                </label>
+              )}
             </div>
           </div>
 
           <div className="pt-2 flex justify-end">
             <button
               type="submit"
-              className="bg-gray-900 hover:bg-black text-white px-6 py-2.5 rounded-xl font-bold text-xs transition-all shadow-md cursor-pointer flex items-center gap-2 active:scale-95"
+              disabled={savingPasswords}
+              className="bg-gray-900 hover:bg-black disabled:opacity-60 text-white px-6 py-2.5 rounded-xl font-bold text-xs transition-all shadow-md cursor-pointer flex items-center gap-2 active:scale-95"
             >
-              <Key className="w-4 h-4 text-amber-400" />
-              <span>حفظ وتطبيق كلمات المرور الجديدة</span>
+              {savingPasswords ? (
+                <RefreshCw className="w-4 h-4 animate-spin text-amber-400" />
+              ) : (
+                <Key className="w-4 h-4 text-amber-400" />
+              )}
+              <span>{savingPasswords ? 'جاري التحديث...' : 'حفظ كلمة المرور الجديدة'}</span>
             </button>
           </div>
         </form>

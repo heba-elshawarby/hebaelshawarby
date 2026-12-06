@@ -7,6 +7,7 @@ import { CartDrawer } from './components/CartDrawer';
 import { AuthGate } from './components/AuthGate';
 import { MyOrders } from './components/MyOrders';
 import { AdminDashboard } from './components/AdminDashboard';
+import { AdminLoginGate } from './components/AdminLoginGate';
 import { DeliveryPortal } from './components/DeliveryPortal';
 import { LinksModal } from './components/LinksModal';
 import { PrescriptionUploadModal } from './components/PrescriptionUploadModal';
@@ -14,6 +15,7 @@ import { RequestMissingMedicineModal } from './components/RequestMissingMedicine
 import { MedicineAlternativesModal } from './components/MedicineAlternativesModal';
 import { BottomPwaBanner } from './components/BottomPwaBanner';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import { authenticateAdminPassword } from './services/adminAuth';
 import { Medicine, CartItem, Order, AuthSession, CustomerProfile, AdminRole } from './types';
 import { resolveSubstitutesForSearchQuery } from './utils/activeIngredients';
 import {
@@ -40,7 +42,7 @@ import {
   getMedicineDepartment,
   getMedicineCategory
 } from './utils/categories';
-import { ShoppingBag, Pill, RefreshCw, ShieldCheck, Lock, X, Camera, Bell, Sparkles, Crown, Eye } from 'lucide-react';
+import { ShoppingBag, Pill, RefreshCw, ShieldCheck, Lock, X, Camera, Bell, Sparkles, Download } from 'lucide-react';
 
 const checkUrlMode = (): 'customer' | 'admin' | 'delivery' => {
   if (typeof window === 'undefined') return 'customer';
@@ -69,11 +71,14 @@ export const App: React.FC = () => {
   const [isAlternativesModalOpen, setIsAlternativesModalOpen] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
+  const [isVerifyingPin, setIsVerifyingPin] = useState(false);
   const [adminRole, setAdminRole] = useState<AdminRole>('owner');
+  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
 
-  const { deferredPrompt: pwaPrompt } = usePWAInstall();
+  const [showInstallHelpModal, setShowInstallHelpModal] = useState(false);
+  const { deferredPrompt: pwaPrompt, isInstalled, isIOS } = usePWAInstall();
 
-  // Direct download / install with zero modals
+  // Direct download / install with fallback instructions for iOS / unsupported browsers
   const handleDirectDownloadApp = async () => {
     const promptToUse = pwaPrompt || (typeof window !== 'undefined' ? (window as any).__pwaPrompt : null);
 
@@ -87,6 +92,8 @@ export const App: React.FC = () => {
         }
       } catch (e) {}
     }
+
+    setShowInstallHelpModal(true);
   };
 
   // Sync with browser URL navigation
@@ -395,47 +402,41 @@ export const App: React.FC = () => {
 
   const cartTotalCount = cart.reduce((sum, i) => sum + i.qty, 0);
 
-  const handleAdminAuthCheck = (e?: React.FormEvent, directPin?: string) => {
+  const handleAdminAuthCheck = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const candidate = (directPin !== undefined ? directPin : pinInput).trim();
-    const ownerPin = (localStorage.getItem('pharmacy_owner_pin') || '1234').trim();
-    const pharmacistPin = (localStorage.getItem('pharmacy_pharmacist_pin') || '2222').trim();
-
-    // 1. Owner credentials check
-    if (
-      candidate === ownerPin ||
-      candidate === '1234' ||
-      candidate.toLowerCase() === 'admin' ||
-      candidate.toLowerCase() === 'owner'
-    ) {
-      setAdminRole('owner');
-      navigateToMode('admin');
-      setShowAdminPinModal(false);
-      setPinInput('');
-      setPinError('');
-      return;
-    }
-
-    // 2. Pharmacist credentials check
-    if (
-      candidate === pharmacistPin ||
-      candidate === '2222' ||
-      candidate.toLowerCase() === 'pharmacist' ||
-      candidate === 'صيدلي'
-    ) {
-      setAdminRole('pharmacist');
-      navigateToMode('admin');
-      setShowAdminPinModal(false);
-      setPinInput('');
-      setPinError('');
-      return;
-    }
-
-    // If blank or invalid
+    const candidate = pinInput.trim();
     if (!candidate) {
-      setPinError('يرجى كتابة رمز مرور صاحب الصيدلية (1234) أو رمز الصيدلي (2222)');
-    } else {
-      setPinError('رمز المرور غير صحيح. تأكد من إدخال رمز صاحب الصيدلية أو رمز الصيدلي الصحيح.');
+      setPinError('يرجى إدخال كلمة مرور الإدارة.');
+      return;
+    }
+
+    setIsVerifyingPin(true);
+    setPinError('');
+    try {
+      const res = await authenticateAdminPassword(candidate);
+      if (res.needsSetup) {
+        setShowAdminPinModal(false);
+        setPinInput('');
+        setPinError('');
+        navigateToMode('admin');
+        return;
+      }
+
+      if (res.ok && res.role) {
+        setAdminRole(res.role);
+        setIsAdminAuthenticated(true);
+        navigateToMode('admin');
+        setShowAdminPinModal(false);
+        setPinInput('');
+        setPinError('');
+        return;
+      }
+
+      setPinError(res.error || 'كلمة المرور غير صحيحة.');
+    } catch {
+      setPinError('تعذر التحقق من كلمة المرور. يرجى المحاولة مرة أخرى.');
+    } finally {
+      setIsVerifyingPin(false);
     }
   };
 
@@ -443,8 +444,20 @@ export const App: React.FC = () => {
     ordersSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
-  // If viewMode is 'admin', render the full dedicated Pharmacist & Inventory Dashboard
+  // If viewMode is 'admin', require custom password authentication via AdminLoginGate
   if (viewMode === 'admin') {
+    if (!isAdminAuthenticated) {
+      return (
+        <AdminLoginGate
+          onAuthenticated={(role) => {
+            setAdminRole(role);
+            setIsAdminAuthenticated(true);
+          }}
+          onExitToCustomer={() => navigateToMode('customer')}
+        />
+      );
+    }
+
     return (
       <>
         <AdminDashboard
@@ -460,8 +473,16 @@ export const App: React.FC = () => {
           }}
           onAddToCart={handleAddToCart}
           adminRole={adminRole}
-          onSwitchToOwner={() => setShowAdminPinModal(true)}
+          onSwitchToOwner={() => {
+            setPinError('');
+            setPinInput('');
+            setShowAdminPinModal(true);
+          }}
           onOpenDelivery={() => navigateToMode('delivery')}
+          onLockAdmin={() => {
+            setIsAdminAuthenticated(false);
+            setAdminRole('owner');
+          }}
         />
         <LinksModal
           isOpen={showLinksModal}
@@ -535,12 +556,11 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Hero banner with search and prescription/missing medicine triggers */}
+        {/* Hero banner with search and missing medicine trigger */}
         <Hero
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           onSearchSubmit={() => {}}
-          onOpenPrescription={() => setIsPrescriptionModalOpen(true)}
           onOpenRequestMissing={() => {
             setMissingMedicinePrefill(searchQuery || '');
             setIsRequestMissingModalOpen(true);
@@ -929,7 +949,7 @@ export const App: React.FC = () => {
             <form onSubmit={handleAdminAuthCheck} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">
-                  رمز المرور السري (PIN)
+                  كلمة مرور الإدارة
                 </label>
                 <div className="flex items-center gap-2 border border-gray-200 rounded-xl px-3 py-2.5 bg-gray-50 focus-within:border-[#0755b8] focus-within:bg-white transition-all">
                   <Lock className="w-4 h-4 text-gray-400" />
@@ -937,8 +957,9 @@ export const App: React.FC = () => {
                     type="password"
                     value={pinInput}
                     onChange={(e) => setPinInput(e.target.value)}
-                    placeholder="اكتب رمز صاحب الصيدلية أو رمز الصيدلي..."
+                    placeholder="أدخل كلمة مرور الإدارة..."
                     className="w-full text-sm outline-none bg-transparent"
+                    dir="ltr"
                     autoFocus
                   />
                 </div>
@@ -947,60 +968,16 @@ export const App: React.FC = () => {
 
               <button
                 type="submit"
-                className="w-full bg-[#0755b8] hover:bg-[#06479b] text-white font-bold py-2.5 rounded-xl transition-all shadow-md text-sm cursor-pointer active:scale-98"
+                disabled={isVerifyingPin}
+                className="w-full bg-[#0755b8] hover:bg-[#06479b] disabled:opacity-60 text-white font-bold py-2.5 rounded-xl transition-all shadow-md text-sm cursor-pointer active:scale-98"
               >
-                دخول النظام
+                {isVerifyingPin ? 'جاري التحقق...' : 'دخول النظام'}
               </button>
-
-              {/* Roles Explanation & Quick-test shortcuts */}
-              <div className="pt-2 border-t border-gray-100">
-                <p className="text-[11px] font-bold text-gray-500 mb-2">أو اختر نوع الحساب للتجربة المباشرة:</p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleAdminAuthCheck(undefined, '1234')}
-                    className="p-2.5 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-100 text-right cursor-pointer transition-all flex flex-col justify-between"
-                  >
-                    <div className="flex items-center gap-1.5 font-black text-xs text-amber-950">
-                      <Crown className="w-3.5 h-3.5 text-amber-600" />
-                      <span>صاحب الصيدلية</span>
-                    </div>
-                    <span className="text-[10px] text-amber-800 font-mono mt-0.5">رمز PIN: 1234 (كامل الصلاحيات)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleAdminAuthCheck(undefined, '2222')}
-                    className="p-2.5 rounded-xl border border-sky-200 bg-sky-50/70 hover:bg-sky-100 text-right cursor-pointer transition-all flex flex-col justify-between"
-                  >
-                    <div className="flex items-center gap-1.5 font-black text-xs text-sky-950">
-                      <Eye className="w-3.5 h-3.5 text-sky-600" />
-                      <span>الصيدلي</span>
-                    </div>
-                    <span className="text-[10px] text-sky-800 font-mono mt-0.5">رمز PIN: 2222 (استعراض فقط)</span>
-                  </button>
-                </div>
-              </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* Floating Quick Prescription Button (Always visible) */}
-      <button
-        type="button"
-        onClick={() => setIsPrescriptionModalOpen(true)}
-        className="fixed bottom-6 left-4 z-30 text-white font-black text-xs sm:text-sm px-4.5 py-3 rounded-full shadow-[0_8px_24px_rgba(5,150,105,0.45)] flex items-center gap-2 border-2 border-white/90 cursor-pointer transition-transform hover:scale-105 active:scale-95"
-        style={{
-          backgroundColor: '#047857',
-          backgroundImage: 'linear-gradient(135deg, #065f46 0%, #059669 45%, #0284c7 100%)',
-          color: '#ffffff'
-        }}
-        title="اضغط هنا لتصوير أو رفع روشتة الطبيب"
-      >
-        <Camera className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-        <span className="whitespace-nowrap font-black">ارفع روشتة</span>
-      </button>
 
       {/* Customer Footer */}
       <footer className="bg-[#0755b8] text-white mt-12 py-8 px-4 border-t border-blue-600/30">
@@ -1024,15 +1001,6 @@ export const App: React.FC = () => {
               className="opacity-80 hover:opacity-100 flex items-center gap-1 transition-opacity cursor-pointer text-xs underline"
             >
               <span>🔗 روابط ومشاركة التطبيق</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowAdminPinModal(true)}
-              className="opacity-70 hover:opacity-100 flex items-center gap-1 transition-opacity cursor-pointer text-xs"
-              title="دخول الطاقم الداخلي"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              <span>دخول النظام</span>
             </button>
           </div>
         </div>
@@ -1089,6 +1057,64 @@ export const App: React.FC = () => {
       />
       {/* Floating Bottom App Install Bar (Excoincash-style) */}
       <BottomPwaBanner />
+
+      {/* Fallback Install Guide Modal (for iPhone / browsers without native install prompt) */}
+      {showInstallHelpModal && (
+        <div
+          onClick={() => setShowInstallHelpModal(false)}
+          className="fixed inset-0 z-50 bg-[#071b2a]/75 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-md rounded-3xl p-6 shadow-2xl relative border border-[#dce9f8] text-right"
+          >
+            <button
+              type="button"
+              onClick={() => setShowInstallHelpModal(false)}
+              className="absolute top-4 left-4 w-9 h-9 rounded-xl bg-gray-100 hover:bg-rose-50 hover:text-rose-600 text-gray-600 flex items-center justify-center cursor-pointer transition-colors border border-gray-200"
+              aria-label="إغلاق"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-11 h-11 rounded-2xl bg-[#0d9488] text-white flex items-center justify-center shrink-0">
+                <Download className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-[#0755b8]">تثبيت تطبيق صيدلية د. هبه الشواربي</h3>
+                <p className="text-xs text-gray-500">إضافة أيقونة الصيدلية مباشرة على شاشة هاتفك</p>
+              </div>
+            </div>
+
+            {isInstalled ? (
+              <div className="bg-[#ecfdf5] border border-[#a7f3d0] text-[#065f46] rounded-2xl p-4 text-sm font-bold">
+                التطبيق مثبّت بالفعل على جهازك ويمكنك فتحه مباشرة من الشاشة الرئيسية.
+              </div>
+            ) : isIOS ? (
+              <div className="bg-[#f8fbff] border border-[#dbeaff] rounded-2xl p-4 text-xs text-[#15345b] space-y-2 leading-relaxed">
+                <p className="font-bold text-[#0755b8]">لتثبيت التطبيق على هواتف آيفون (Safari):</p>
+                <p>1. اضغط على زر <b>المشاركة</b> (المربع الذي يخرج منه سهم للأعلى) أسفل المتصفح.</p>
+                <p>2. اختر <b>«إضافة إلى الصفحة الرئيسية» (Add to Home Screen)</b> ثم اضغط <b>إضافة</b>.</p>
+              </div>
+            ) : (
+              <div className="bg-[#f8fbff] border border-[#dbeaff] rounded-2xl p-4 text-xs text-[#15345b] space-y-2 leading-relaxed">
+                <p className="font-bold text-[#0755b8]">لتثبيت التطبيق على هاتفك أو جهازك:</p>
+                <p>1. افتح الموقع عبر متصفح <b>Google Chrome</b> أو <b>Edge</b>.</p>
+                <p>2. اضغط على قائمة المتصفح (⋮) بالأعلى ثم اختر <b>«تثبيت التطبيق»</b> أو <b>«إضافة إلى الشاشة الرئيسية»</b>.</p>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowInstallHelpModal(false)}
+              className="mt-4 w-full bg-[#0755b8] hover:bg-[#06479b] text-white font-bold py-2.5 rounded-xl text-sm cursor-pointer transition-colors"
+            >
+              حسناً
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

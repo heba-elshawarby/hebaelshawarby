@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Search, X, Camera, Bell, Check, Heart, ArrowLeft, Sparkles } from 'lucide-react';
+import { Search, X, Bell, Check, Heart, ArrowLeft } from 'lucide-react';
 import { getPharmacyLogo } from '../services/api';
 import { DEFAULT_PHARMACY_LOGO } from '../constants/logo';
 import { VoiceSearchButton } from './VoiceSearchButton';
@@ -8,7 +8,6 @@ interface HeroProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onSearchSubmit: () => void;
-  onOpenPrescription?: () => void;
   onOpenRequestMissing?: () => void;
 }
 
@@ -16,7 +15,6 @@ export const Hero: React.FC<HeroProps> = ({
   searchQuery,
   onSearchChange,
   onSearchSubmit,
-  onOpenPrescription,
   onOpenRequestMissing
 }) => {
   const [logoUrl, setLogoUrl] = useState<string>(() => getPharmacyLogo() || DEFAULT_PHARMACY_LOGO);
@@ -82,24 +80,13 @@ export const Hero: React.FC<HeroProps> = ({
               بحث
             </button>
 
-            {/* Voice Search & Camera */}
+            {/* Voice Search */}
             <div className="flex items-center gap-1 shrink-0 px-1">
               <VoiceSearchButton
                 onTranscript={(transcript) => onSearchChange(transcript)}
                 onSearchSubmit={onSearchSubmit}
                 size="md"
               />
-
-              {onOpenPrescription && (
-                <button
-                  type="button"
-                  onClick={onOpenPrescription}
-                  className="p-1.5 rounded-xl text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
-                  title="تصوير ورفع الروشتة"
-                >
-                  <Camera className="w-5 h-5" />
-                </button>
-              )}
             </div>
 
             {/* Input */}
@@ -124,39 +111,6 @@ export const Hero: React.FC<HeroProps> = ({
             </div>
           </form>
 
-          {/* Green Prescription Upload Card (Matching Untitled_b4a3180f.jpg) */}
-          {onOpenPrescription && (
-            <div className="bg-[#096b4f] text-white rounded-2xl p-3.5 sm:p-4 mb-3 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3 text-right">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-xl bg-white/10 flex items-center justify-center shrink-0 border border-white/20">
-                  <Camera className="w-6 h-6 text-white" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="font-bold text-sm sm:text-base text-white">
-                      معاك روشتة دكتور؟ صوّرها أو ارفعها هنا
-                    </h3>
-                    <span className="bg-amber-300 text-amber-950 text-[10px] font-black px-2 py-0.5 rounded-full flex items-center gap-1">
-                      <Sparkles className="w-2.5 h-2.5" />
-                      <span>ذكاء اصطناعي</span>
-                    </span>
-                  </div>
-                  <p className="text-[11px] sm:text-xs text-emerald-100 mt-0.5">
-                    هنقرأ خط الطبيب ونطلعلك كل الأدوية المتوفرة بالصيدلية لإضافتها للسلة فوراً!
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={onOpenPrescription}
-                className="w-full sm:w-auto bg-white hover:bg-emerald-50 text-[#096b4f] active:scale-95 font-bold text-xs sm:text-sm px-4 py-2 rounded-xl shadow-xs transition-all cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
-              >
-                <Camera className="w-4 h-4" />
-                <span>ارفع الروشتة</span>
-              </button>
-            </div>
-          )}
 
           {/* Request Missing Medicine Pill */}
           {onOpenRequestMissing && (

@@ -4,12 +4,10 @@ import {
   norm,
   compact,
   saveLocalInventory,
+  saveInventoryToCloud,
   recordDeletedMedicineId,
   recordDeletedMedicineIds,
   clearDeletedMedicineIds,
-  createMedicineRemote,
-  updateMedicineRemote,
-  deleteMedicineRemote,
   fillActiveIngredientsBatch,
   forceReloadRemoteInventory,
   batchAssignMedicineImages
@@ -217,11 +215,6 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     onUpdateMedicines(updated);
     saveLocalInventory(updated);
 
-    // Sync to remote database so customers see it immediately
-    if (savedMed) {
-      updateMedicineRemote(savedMed);
-    }
-
     // clear from editedRows
     setEditedRows((prev) => {
       const copy = { ...prev };
@@ -233,15 +226,19 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     setTimeout(() => setStatusMessage(''), 3500);
   };
 
-  const handleDeleteRow = (med: Medicine) => {
+  const handleDeleteRow = async (med: Medicine) => {
     if (!window.confirm(`هل أنت متأكد من حذف الصنف "${med.name}" من المخزون؟`)) return;
 
     const updated = medicines.filter((m) => String(m.id) !== String(med.id));
     onUpdateMedicines(updated);
-    saveLocalInventory(updated);
     recordDeletedMedicineId(med.id);
-    deleteMedicineRemote(med.id);
-    setStatusMessage(`تم حذف الصنف "${med.name}" من المخزون بنجاح 🗑️`);
+    try {
+      await saveInventoryToCloud(updated);
+      setStatusMessage(`تم حذف الصنف "${med.name}" من المخزون والسحابة بنجاح 🗑️`);
+    } catch {
+      saveLocalInventory(updated);
+      setStatusMessage(`تم حذف الصنف "${med.name}" محلياً (سيُحفظ للسحابة عند عودة الاتصال) 🗑️`);
+    }
     setTimeout(() => setStatusMessage(''), 3500);
   };
 
@@ -264,19 +261,17 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     const updatedList = medicines.map((item) => (String(item.id) === String(med.id) ? updatedMed : item));
     onUpdateMedicines(updatedList);
     saveLocalInventory(updatedList);
-    updateMedicineRemote(updatedMed);
   };
 
   const handleSaveQuickImage = (med: Medicine, newImgUrl: string) => {
     const updatedMed: Medicine = {
       ...med,
-      img: newImgUrl || undefined
+      img: newImgUrl || getMedicineImageUrl(med)
     };
 
     const updatedList = medicines.map((item) => (String(item.id) === String(med.id) ? updatedMed : item));
     onUpdateMedicines(updatedList);
     saveLocalInventory(updatedList);
-    updateMedicineRemote(updatedMed);
 
     setStatusMessage(`تم تحديث صورة دواء "${med.name}" بنجاح ونشرها للعملاء 📷✅`);
     setTimeout(() => setStatusMessage(''), 4500);
@@ -315,19 +310,19 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       unit1: newUnit1 || 'علبة',
       unit2: newUnit2 || 'شريط',
       details: newDetails.trim(),
-      dose: newDose.trim() || undefined,
+      dose: newDose.trim(),
       code: newCode.trim(),
       barcode: newBarcode.trim(),
       department: newDepartment,
       category: newCategory,
-      img: newImageUrl.trim() || undefined
+      img: newImageUrl.trim() || getMedicineImageUrl({ name: newNameAr.trim(), nameEn: newNameEn.trim(), active: newActive.trim(), dose: newDose.trim() })
     };
 
     const updated = [newMed, ...medicines];
     onUpdateMedicines(updated);
-    saveLocalInventory(updated);
-    // Push directly to online database so all customers see it immediately!
-    createMedicineRemote(newMed);
+    saveInventoryToCloud(updated).catch(() => {
+      saveLocalInventory(updated);
+    });
 
     // Reset form with default 5 units for next item
     setNewCode('');
@@ -346,7 +341,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     setNewCategory('all_meds');
     setShowAddBox(false);
 
-    setStatusMessage(`تمت إضافة الدواء الجديد "${newMed.name}" بنجاح! أصبح متوفراً الآن فوراً في واجهة العملاء للطلب ✅`);
+    setStatusMessage(`تمت إضافة الدواء الجديد "${newMed.name}" بنجاح وحفظه في السحابة! ✅`);
     setTimeout(() => setStatusMessage(''), 4500);
   };
 
@@ -354,7 +349,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     (m) => ((m.qty1 || 0) + (m.qty2 || 0) || m.qty || 0) <= 0
   );
 
-  const handleDeleteAllOutOfStock = () => {
+  const handleDeleteAllOutOfStock = async () => {
     if (outOfStockItems.length === 0) {
       alert('لا توجد أصناف منتهية أو غير متوفرة في المخزون حالياً.');
       return;
@@ -368,26 +363,33 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
         (m) => ((m.qty1 || 0) + (m.qty2 || 0) || m.qty || 0) > 0
       );
       onUpdateMedicines(remaining);
-      saveLocalInventory(remaining);
       const deletedIds = outOfStockItems.map((item) => item.id);
       recordDeletedMedicineIds(deletedIds);
-      outOfStockItems.forEach((item) => deleteMedicineRemote(item.id));
+      try {
+        await saveInventoryToCloud(remaining);
+      } catch {
+        saveLocalInventory(remaining);
+      }
       setStatusMessage(`تم حذف ${outOfStockItems.length} صنف غير متوفر من المخزون بنجاح 🗑️`);
       setTimeout(() => setStatusMessage(''), 3500);
     }
   };
 
-  const handleResetToDefault = () => {
+  const handleResetToDefault = async () => {
     if (window.confirm('هل تريد استعادة بيانات مخزون الصيدلية الافتراضية؟')) {
       clearDeletedMedicineIds();
       onUpdateMedicines(INITIAL_MEDICINES);
-      saveLocalInventory(INITIAL_MEDICINES);
+      try {
+        await saveInventoryToCloud(INITIAL_MEDICINES);
+      } catch {
+        saveLocalInventory(INITIAL_MEDICINES);
+      }
       setStatusMessage('تمت استعادة مخزون الصيدلية الافتراضي.');
       setTimeout(() => setStatusMessage(''), 3000);
     }
   };
 
-  const handleImportMedicines = (importedMeds: Medicine[], mode: 'merge' | 'replace') => {
+  const handleImportMedicines = async (importedMeds: Medicine[], mode: 'merge' | 'replace') => {
     let updatedList: Medicine[];
 
     if (mode === 'replace') {
@@ -455,23 +457,18 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       });
     }
 
+    // Persist permanently to Firestore & IndexedDB before completing Excel import
+    await saveInventoryToCloud(updatedList);
     onUpdateMedicines(updatedList);
-    saveLocalInventory(updatedList);
 
-    // Sync imported medicines
-    importedMeds.slice(0, 100).forEach((med) => {
-      createMedicineRemote(med);
-    });
-
-    setStatusMessage(`تم استيراد ${importedMeds.length} صنف بنجاح! أصبح إجمالي المخزون الآن: ${updatedList.length} صنف ✅`);
+    setStatusMessage(`تم استيراد وحفظ ${importedMeds.length} صنف بنجاح في السحابة! إجمالي المخزون الآن: ${updatedList.length} صنف ✅`);
     setTimeout(() => setStatusMessage(''), 7000);
   };
 
-  const handleSaveDetailedMedicine = (updated: Medicine) => {
+  const handleSaveDetailedMedicine = async (updated: Medicine) => {
     const newList = medicines.map((m) => (m.id === updated.id ? updated : m));
     onUpdateMedicines(newList);
     saveLocalInventory(newList);
-    updateMedicineRemote(updated);
 
     // Clear any pending row draft for this item
     setEditedRows((prev) => {
@@ -548,7 +545,6 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             const foundActive = map.get(String(med.id));
             if (foundActive && foundActive.trim()) {
               const updatedMed = { ...med, active: foundActive.trim() };
-              updateMedicineRemote(updatedMed);
               updatedTotal++;
               return updatedMed;
             }

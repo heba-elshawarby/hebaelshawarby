@@ -32,15 +32,18 @@ import { deduplicateMedicinesList } from '../utils/deduplication';
 import {
   collection,
   doc,
+  getDoc,
   setDoc,
+  deleteDoc,
   getDocs,
   updateDoc,
+  writeBatch,
   onSnapshot,
   query,
   orderBy,
   limit
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import { db, handleFirestoreError, OperationType } from '../firebase';
 import { DEFAULT_PHARMACY_LOGO } from '../constants/logo';
 
 export function getPharmacyLogo(): string {
@@ -291,6 +294,13 @@ async function apiCall(baseUrl: string, apiKey: string, path: string, options: R
 }
 
 export const INVENTORY_SYNC_EVENT = 'HEBA_PHARMACY_INVENTORY_SYNC';
+const INVENTORY_META_DOC_PATH = 'pharmacy_settings/inventory_meta';
+const INVENTORY_CHUNKS_COLLECTION = 'inventory_chunks';
+const IDB_NAME = 'shawarbi_inventory_db';
+const IDB_STORE = 'inventory';
+const IDB_KEY = 'current';
+const MAX_CHUNK_ITEMS = 250;
+const MAX_CHUNK_BYTES = 450000;
 
 let syncChannel: BroadcastChannel | null = null;
 try {
@@ -298,6 +308,156 @@ try {
     syncChannel = new BroadcastChannel('heba_pharmacy_inventory_channel');
   }
 } catch (e) {}
+
+let lastLocalCloudWriteAt = 0;
+let lastKnownMetaTimestamp = '';
+let pendingCloudSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let latestPendingMeds: Medicine[] | null = null;
+
+function utf8ByteLength(str: string): number {
+  try {
+    if (typeof TextEncoder !== 'undefined') {
+      return new TextEncoder().encode(str).length;
+    }
+  } catch (e) {}
+  return str.length * 2;
+}
+
+export function sanitizeMedicineForStorage(m: Medicine): Medicine {
+  const cleanStr = (v: unknown) => (typeof v === 'string' ? v : v != null ? String(v) : '');
+  const cleanNum = (v: unknown) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  let imgStr = cleanStr(m.img);
+  // Prevent single massive base64 image from overflowing a Firestore document chunk
+  if (imgStr.startsWith('data:') && imgStr.length > 200000) {
+    imgStr = getMedicineImageUrl(m);
+  }
+
+  return {
+    id: m.id != null ? String(m.id) : `med_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    name: cleanStr(m.name) || 'دواء',
+    nameAr: cleanStr(m.nameAr),
+    nameEn: cleanStr(m.nameEn),
+    active: cleanStr(m.active),
+    price: cleanNum(m.price),
+    price1: cleanNum(m.price1 || m.price),
+    price2: cleanNum(m.price2),
+    qty: cleanNum(m.qty),
+    qty1: cleanNum(m.qty1),
+    qty2: cleanNum(m.qty2),
+    unit1: cleanStr(m.unit1) || 'علبة',
+    unit2: cleanStr(m.unit2) || 'شريط',
+    boxPrice: cleanNum(m.boxPrice ?? m.price1 ?? m.price),
+    boxStock: cleanNum(m.boxStock ?? m.qty1),
+    stripPrice: cleanNum(m.stripPrice ?? m.price2),
+    stripStock: cleanNum(m.stripStock ?? m.qty2),
+    img: imgStr,
+    details: cleanStr(m.details),
+    manufacturer: cleanStr(m.manufacturer),
+    conc: cleanStr(m.conc),
+    dose: cleanStr(m.dose),
+    group: cleanStr(m.group),
+    origin: cleanStr(m.origin),
+    otc: cleanStr(m.otc),
+    category: cleanStr(m.category),
+    department: cleanStr(m.department),
+    code: cleanStr(m.code),
+    barcode: cleanStr(m.barcode)
+  };
+}
+
+function openInventoryDb(): Promise<IDBDatabase | null> {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || !window.indexedDB) {
+      resolve(null);
+      return;
+    }
+    try {
+      const req = window.indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const database = req.result;
+        if (!database.objectStoreNames.contains(IDB_STORE)) {
+          database.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbSaveInventory(meds: Medicine[]): Promise<void> {
+  const database = await openInventoryDb();
+  if (!database) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = database.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      store.put(meds, IDB_KEY);
+      tx.oncomplete = () => {
+        database.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        database.close();
+        resolve();
+      };
+    } catch {
+      database.close();
+      resolve();
+    }
+  });
+}
+
+async function idbLoadInventory(): Promise<Medicine[] | null> {
+  const database = await openInventoryDb();
+  if (!database) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = database.transaction(IDB_STORE, 'readonly');
+      const store = tx.objectStore(IDB_STORE);
+      const req = store.get(IDB_KEY);
+      req.onsuccess = () => {
+        database.close();
+        resolve(Array.isArray(req.result) ? (req.result as Medicine[]) : null);
+      };
+      req.onerror = () => {
+        database.close();
+        resolve(null);
+      };
+    } catch {
+      database.close();
+      resolve(null);
+    }
+  });
+}
+
+async function idbClearInventory(): Promise<void> {
+  const database = await openInventoryDb();
+  if (!database) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = database.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).delete(IDB_KEY);
+      tx.oncomplete = () => {
+        database.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        database.close();
+        resolve();
+      };
+    } catch {
+      database.close();
+      resolve();
+    }
+  });
+}
 
 export function broadcastInventoryUpdate(meds: Medicine[]) {
   // 1. BroadcastChannel across browser tabs
@@ -340,11 +500,46 @@ export function subscribeToInventoryUpdates(callback: (meds: Medicine[]) => void
     syncChannel.addEventListener('message', handleBroadcastMessage);
   }
 
+  // Real-time listener on inventory_meta to sync Excel imports & edits across tabs/devices
+  let unsubscribeMeta: (() => void) | null = null;
+  try {
+    unsubscribeMeta = onSnapshot(
+      doc(db, 'pharmacy_settings', 'inventory_meta'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as { source?: string; updated_at?: string };
+        if (data.source !== 'firestore' || !data.updated_at) return;
+        if (data.updated_at === lastKnownMetaTimestamp) return;
+        if (Date.now() - lastLocalCloudWriteAt < 5000) {
+          lastKnownMetaTimestamp = data.updated_at;
+          return;
+        }
+        lastKnownMetaTimestamp = data.updated_at;
+        fetchInventoryFromFirestoreChunks()
+          .then((fresh) => {
+            if (fresh !== null) {
+              cacheInventoryLocally(fresh);
+              callback(fresh);
+            }
+          })
+          .catch((err) => console.warn('Background Firestore inventory sync failed:', err));
+      },
+      (error) => {
+        console.warn('inventory_meta onSnapshot warning:', error);
+      }
+    );
+  } catch (e) {
+    console.warn('Could not subscribe to inventory_meta:', e);
+  }
+
   return () => {
     window.removeEventListener(INVENTORY_SYNC_EVENT, handleCustomEvent);
     window.removeEventListener('storage', handleStorageEvent);
     if (syncChannel) {
       syncChannel.removeEventListener('message', handleBroadcastMessage);
+    }
+    if (unsubscribeMeta) {
+      unsubscribeMeta();
     }
   };
 }
@@ -387,30 +582,210 @@ export function clearDeletedMedicineIds() {
   } catch (e) {}
 }
 
-// Load inventory from Supabase with fallback to localStorage and sample data
-export async function fetchInventory(): Promise<{ medicines: Medicine[]; source: 'remote' | 'local' }> {
-  const deletedIds = getDeletedMedicineIds();
-
-  // Check local customized inventory first if saved
-  let localCustomized: Medicine[] | null = null;
+function cacheInventoryLocally(meds: Medicine[]) {
+  idbSaveInventory(meds).catch(() => {});
   try {
-    const saved = localStorage.getItem(LOCAL_INVENTORY_KEY);
-    if (saved) {
-      const parsed: Medicine[] = JSON.parse(saved);
-      if (Array.isArray(parsed)) {
-        // Exclude any recorded deleted items and ensure image URL exists
-        localCustomized = parsed
-          .filter((m) => !deletedIds.has(String(m.id)))
-          .map((m) => ({
-            ...m,
-            img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
-          }));
-      }
-    }
+    localStorage.setItem(LOCAL_INVENTORY_KEY, JSON.stringify(meds));
   } catch (e) {
-    // ignore
+    // Expected when inventory exceeds ~5MB localStorage limit; IndexedDB holds full copy
+  }
+}
+
+async function fetchInventoryFromFirestoreChunks(): Promise<Medicine[] | null> {
+  const metaSnap = await getDoc(doc(db, 'pharmacy_settings', 'inventory_meta'));
+  if (!metaSnap.exists()) return null;
+
+  const meta = metaSnap.data() as {
+    source?: string;
+    total_count?: number;
+    chunk_count?: number;
+    updated_at?: string;
+  };
+  if (meta.source !== 'firestore') return null;
+
+  if (meta.updated_at) {
+    lastKnownMetaTimestamp = meta.updated_at;
   }
 
+  if ((meta.total_count ?? 0) === 0 || (meta.chunk_count ?? 0) === 0) {
+    return [];
+  }
+
+  const q = query(
+    collection(db, INVENTORY_CHUNKS_COLLECTION),
+    orderBy('index', 'asc'),
+    limit(500)
+  );
+  const snap = await getDocs(q);
+  const allMeds: Medicine[] = [];
+  snap.forEach((docSnap) => {
+    const data = docSnap.data() as { index?: number; items?: Medicine[] };
+    if (Array.isArray(data.items)) {
+      for (const m of data.items) {
+        allMeds.push({
+          ...m,
+          img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
+        });
+      }
+    }
+  });
+
+  return allMeds;
+}
+
+export async function saveInventoryToCloud(
+  meds: Medicine[],
+  onProgress?: (savedChunks: number, totalChunks: number) => void
+): Promise<{ savedCount: number; chunkCount: number }> {
+  if (pendingCloudSyncTimer) {
+    clearTimeout(pendingCloudSyncTimer);
+    pendingCloudSyncTimer = null;
+  }
+  latestPendingMeds = null;
+
+  const sanitized = meds.map(sanitizeMedicineForStorage);
+  cacheInventoryLocally(sanitized);
+
+  // Build size-aware chunks (<= 250 items AND <= 450KB per chunk)
+  const chunks: Medicine[][] = [];
+  let currentChunk: Medicine[] = [];
+  let currentBytes = 0;
+
+  for (const item of sanitized) {
+    const itemBytes = utf8ByteLength(JSON.stringify(item)) + 4;
+    if (
+      currentChunk.length > 0 &&
+      (currentChunk.length >= MAX_CHUNK_ITEMS || currentBytes + itemBytes > MAX_CHUNK_BYTES)
+    ) {
+      chunks.push(currentChunk);
+      currentChunk = [];
+      currentBytes = 0;
+    }
+    currentChunk.push(item);
+    currentBytes += itemBytes;
+  }
+  if (currentChunk.length > 0) {
+    chunks.push(currentChunk);
+  }
+
+  const nowIso = new Date().toISOString();
+  lastLocalCloudWriteAt = Date.now();
+  lastKnownMetaTimestamp = nowIso;
+
+  let prevChunkCount = 0;
+  try {
+    const prevMeta = await getDoc(doc(db, 'pharmacy_settings', 'inventory_meta'));
+    if (prevMeta.exists()) {
+      prevChunkCount = Number(prevMeta.data()?.chunk_count || 0);
+    }
+  } catch {
+    // ignore read error before write
+  }
+
+  const totalOps = Math.max(chunks.length, 1);
+  // Write chunks in batches of up to 8 chunks (~3.6MB max per batch, safely under Firestore 10MiB RPC limit)
+  const BATCH_CHUNK_LIMIT = 8;
+  try {
+    for (let start = 0; start < chunks.length; start += BATCH_CHUNK_LIMIT) {
+      const batch = writeBatch(db);
+      const end = Math.min(start + BATCH_CHUNK_LIMIT, chunks.length);
+      for (let i = start; i < end; i++) {
+        batch.set(doc(db, INVENTORY_CHUNKS_COLLECTION, `chunk_${i}`), {
+          index: i,
+          items: chunks[i],
+          updated_at: nowIso
+        });
+      }
+      await batch.commit();
+      if (onProgress) onProgress(end, totalOps);
+    }
+
+    // Remove any surplus old chunks from earlier larger inventories
+    for (let i = chunks.length; i < prevChunkCount; i++) {
+      await deleteDoc(doc(db, INVENTORY_CHUNKS_COLLECTION, `chunk_${i}`));
+    }
+
+    // Update authoritative inventory_meta document last
+    await setDoc(doc(db, 'pharmacy_settings', 'inventory_meta'), {
+      source: 'firestore',
+      total_count: sanitized.length,
+      chunk_count: chunks.length,
+      updated_at: nowIso
+    });
+    if (chunks.length === 0 && onProgress) onProgress(1, 1);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, INVENTORY_META_DOC_PATH);
+    throw err;
+  }
+
+  broadcastInventoryUpdate(sanitized);
+  return { savedCount: sanitized.length, chunkCount: chunks.length };
+}
+
+function scheduleCloudInventorySync(meds: Medicine[]) {
+  latestPendingMeds = meds;
+  if (pendingCloudSyncTimer) {
+    clearTimeout(pendingCloudSyncTimer);
+  }
+  pendingCloudSyncTimer = setTimeout(() => {
+    const target = latestPendingMeds;
+    pendingCloudSyncTimer = null;
+    latestPendingMeds = null;
+    if (target) {
+      saveInventoryToCloud(target).catch((err) => {
+        console.warn('Background cloud inventory sync failed:', err);
+      });
+    }
+  }, 1200);
+}
+
+// Load inventory from Firestore first (authoritative), with fallback to IndexedDB, localStorage, Supabase, and sample data
+export async function fetchInventory(): Promise<{ medicines: Medicine[]; source: 'remote' | 'local' }> {
+  // 1. Check authoritative Firestore chunked inventory first
+  try {
+    const firestoreMeds = await fetchInventoryFromFirestoreChunks();
+    if (firestoreMeds !== null) {
+      cacheInventoryLocally(firestoreMeds);
+      return { medicines: firestoreMeds, source: 'remote' };
+    }
+  } catch (err) {
+    console.warn('Could not fetch Firestore inventory, falling back to local cache:', err);
+  }
+
+  const deletedIds = getDeletedMedicineIds();
+
+  // 2. Check IndexedDB / localStorage cache
+  let localCustomized: Medicine[] | null = null;
+  try {
+    const idbMeds = await idbLoadInventory();
+    if (idbMeds && idbMeds.length > 0) {
+      localCustomized = idbMeds
+        .filter((m) => !deletedIds.has(String(m.id)))
+        .map((m) => ({
+          ...m,
+          img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
+        }));
+    }
+  } catch (e) {}
+
+  if (!localCustomized) {
+    try {
+      const saved = localStorage.getItem(LOCAL_INVENTORY_KEY);
+      if (saved) {
+        const parsed: Medicine[] = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          localCustomized = parsed
+            .filter((m) => !deletedIds.has(String(m.id)))
+            .map((m) => ({
+              ...m,
+              img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
+            }));
+        }
+      }
+    } catch (e) {}
+  }
+
+  // 3. Legacy Supabase fallback only before any Firestore inventory is saved
   try {
     const rows = await apiCall(
       OLD_SUPABASE_URL,
@@ -420,7 +795,6 @@ export async function fetchInventory(): Promise<{ medicines: Medicine[]; source:
     );
 
     if (Array.isArray(rows) && rows.length > 0) {
-      // Map remote rows, filter out deleted IDs and numeric-only invalid rows
       const mapped = rows
         .map((r) => mapRawMedicine(r))
         .filter((m) => !deletedIds.has(String(m.id)))
@@ -428,8 +802,7 @@ export async function fetchInventory(): Promise<{ medicines: Medicine[]; source:
           const text = ((m.nameAr || m.name || '') + ' ' + (m.nameEn || '')).trim();
           return text.replace(/[0-9.\s\-_/]/g, '').length >= 2;
         });
-      
-      // Index remote medicines by ID, code, barcode, and Arabic name
+
       const remoteMap = new Map<string, Medicine>();
       mapped.forEach((rm) => {
         remoteMap.set(String(rm.id), rm);
@@ -440,13 +813,11 @@ export async function fetchInventory(): Promise<{ medicines: Medicine[]; source:
 
       let merged: Medicine[];
       if (localCustomized && localCustomized.length > 0) {
-        // Filter out any garbage numeric-only rows from local cache
         const validLocal = localCustomized.filter((lm) => {
           const text = ((lm.nameAr || lm.name || '') + ' ' + (lm.nameEn || '')).trim();
           return text.replace(/[0-9.\s\-_/]/g, '').length >= 2;
         });
 
-        // Adopt remote active ingredients & valid name corrections into local rows
         const updatedLocal = validLocal.map((lm) => {
           const rm =
             remoteMap.get(String(lm.id)) ||
@@ -456,13 +827,11 @@ export async function fetchInventory(): Promise<{ medicines: Medicine[]; source:
 
           if (!rm) return lm;
 
-          // Always take the authoritative scientific active ingredient from remote if present
-          const activeToUse = (rm.active && rm.active.trim().length > 0) ? rm.active : (lm.active || '');
-
+          const activeToUse = rm.active && rm.active.trim().length > 0 ? rm.active : lm.active || '';
           return {
             ...lm,
-            name: (rm.name && rm.name.replace(/[0-9.\s]/g, '').length >= 2) ? rm.name : lm.name,
-            nameAr: (rm.nameAr && rm.nameAr.replace(/[0-9.\s]/g, '').length >= 2) ? rm.nameAr : lm.nameAr,
+            name: rm.name && rm.name.replace(/[0-9.\s]/g, '').length >= 2 ? rm.name : lm.name,
+            nameAr: rm.nameAr && rm.nameAr.replace(/[0-9.\s]/g, '').length >= 2 ? rm.nameAr : lm.nameAr,
             nameEn: rm.nameEn || lm.nameEn || '',
             active: activeToUse,
             manufacturer: rm.manufacturer || lm.manufacturer || ''
@@ -470,16 +839,14 @@ export async function fetchInventory(): Promise<{ medicines: Medicine[]; source:
         });
 
         const localIds = new Set(updatedLocal.map((m) => String(m.id)));
-        const newRemoteAdditions = mapped.filter((m) => !localIds.has(String(m.id)) && !deletedIds.has(String(m.id)));
+        const newRemoteAdditions = mapped.filter(
+          (m) => !localIds.has(String(m.id)) && !deletedIds.has(String(m.id))
+        );
         merged = [...updatedLocal, ...newRemoteAdditions];
-      } else if (localCustomized && localCustomized.length === 0 && deletedIds.size > 0) {
-        // All items or specific items were deleted locally
-        merged = mapped;
       } else {
         merged = mapped;
       }
 
-      // Filter again against deleted IDs and ensure images are set
       merged = merged
         .filter((m) => !deletedIds.has(String(m.id)))
         .map((m) => ({
@@ -487,17 +854,13 @@ export async function fetchInventory(): Promise<{ medicines: Medicine[]; source:
           img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
         }));
 
-      // Automatically clean and merge any duplicates from remote rows
       const { cleanedMedicines, deletedIds: autoDeletedIds } = deduplicateMedicinesList(merged);
       if (autoDeletedIds.length > 0) {
         recordDeletedMedicineIds(autoDeletedIds);
       }
       merged = cleanedMedicines;
 
-      // Save fresh clean merged inventory to local storage
-      try {
-        localStorage.setItem(LOCAL_INVENTORY_KEY, JSON.stringify(merged));
-      } catch (e) {}
+      cacheInventoryLocally(merged);
       return { medicines: merged, source: 'remote' };
     }
   } catch (err) {
@@ -505,28 +868,12 @@ export async function fetchInventory(): Promise<{ medicines: Medicine[]; source:
   }
 
   if (localCustomized && localCustomized.length > 0) {
-    const localIds = new Set(localCustomized.map((m) => String(m.id)));
-    const missingInitials = INITIAL_MEDICINES.filter(
-      (m) => !localIds.has(String(m.id)) && !deletedIds.has(String(m.id))
-    );
-    const combined = [...localCustomized, ...missingInitials];
-    const cleanLocal = combined
-      .filter((m) => !deletedIds.has(String(m.id)))
-      .map((m) => ({
-        ...m,
-        img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
-      }));
-
-    // Deduplicate local combined medicines
-    const { cleanedMedicines: finalClean, deletedIds: autoDeletedIds } = deduplicateMedicinesList(cleanLocal);
-    if (autoDeletedIds.length > 0) {
-      recordDeletedMedicineIds(autoDeletedIds);
-    }
-
-    try {
-      localStorage.setItem(LOCAL_INVENTORY_KEY, JSON.stringify(finalClean));
-    } catch (e) {}
-    return { medicines: finalClean, source: 'local' };
+    const cleanLocal = localCustomized.map((m) => ({
+      ...m,
+      img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
+    }));
+    cacheInventoryLocally(cleanLocal);
+    return { medicines: cleanLocal, source: 'local' };
   }
 
   const cleanInitial = INITIAL_MEDICINES
@@ -543,24 +890,23 @@ export async function fetchInventory(): Promise<{ medicines: Medicine[]; source:
   return { medicines: finalInitial, source: 'local' };
 }
 
-// Force reload remote inventory, clearing stale local cache and re-fetching full updated database
+// Force reload remote inventory, clearing stale local cache and re-fetching updated database
 export async function forceReloadRemoteInventory(): Promise<Medicine[]> {
   try {
     localStorage.removeItem(LOCAL_INVENTORY_KEY);
   } catch (e) {}
+  await idbClearInventory();
   const res = await fetchInventory();
   broadcastInventoryUpdate(res.medicines);
   return res.medicines;
 }
 
-// Save inventory modifications locally and broadcast to all windows
+// Save inventory modifications locally (IndexedDB + localStorage) and schedule Firestore cloud sync
 export function saveLocalInventory(meds: Medicine[]) {
-  try {
-    localStorage.setItem(LOCAL_INVENTORY_KEY, JSON.stringify(meds));
-    broadcastInventoryUpdate(meds);
-  } catch (e) {
-    console.error('Failed to save local inventory', e);
-  }
+  const sanitized = meds.map(sanitizeMedicineForStorage);
+  cacheInventoryLocally(sanitized);
+  broadcastInventoryUpdate(sanitized);
+  scheduleCloudInventorySync(sanitized);
 }
 
 // Insert medicine remotely to Supabase pharmacy_inventory and sync locally
@@ -1440,8 +1786,6 @@ export async function batchAssignMedicineImages(
 
     if (needsUpdate) {
       updatedCount++;
-      // Sync to remote database in background
-      updateMedicineRemote(updatedMed);
     }
 
     updatedMeds.push(updatedMed);
@@ -1456,7 +1800,7 @@ export async function batchAssignMedicineImages(
     }
   }
 
-  saveLocalInventory(updatedMeds);
+  await saveInventoryToCloud(updatedMeds);
   window.dispatchEvent(new CustomEvent('inventory_updated', { detail: updatedMeds }));
   return { updatedMeds, updatedCount };
 }

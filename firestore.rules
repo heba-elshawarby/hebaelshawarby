@@ -7,6 +7,19 @@ service cloud.firestore {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidInventoryChunk(data) {
+      return data.keys().hasAll(['index', 'items', 'updated_at'])
+        && data.keys().hasOnly(['index', 'items', 'updated_at'])
+        && data.index is number
+        && data.index >= 0
+        && data.index <= 500
+        && data.items is list
+        && data.items.size() <= 400
+        && data.updated_at is string
+        && data.updated_at.size() > 0
+        && data.updated_at.size() <= 60;
+    }
+
     // Default deny
     match /{document=**} {
       allow read, write: if false;
@@ -46,10 +59,20 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Pharmacy Settings
+    // Pharmacy Settings (contact info, inventory_meta, admin_auth)
     match /pharmacy_settings/{settingId} {
       allow read: if true;
-      allow write: if isValidId(settingId);
+      allow create, update: if isValidId(settingId)
+        && request.resource.data.keys().size() <= 20;
+      allow delete: if false;
+    }
+
+    // Chunked Pharmacy Inventory
+    match /inventory_chunks/{chunkId} {
+      allow read: if true;
+      allow create, update: if isValidId(chunkId)
+        && isValidInventoryChunk(request.resource.data);
+      allow delete: if isValidId(chunkId);
     }
   }
 }

@@ -18,7 +18,7 @@ import {
 interface ExcelImportModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onImportMedicines: (importedMeds: Medicine[], mode: 'merge' | 'replace') => void;
+  onImportMedicines: (importedMeds: Medicine[], mode: 'merge' | 'replace') => Promise<void> | void;
   existingCount: number;
 }
 
@@ -54,6 +54,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   });
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [step, setStep] = useState<'upload' | 'mapping' | 'preview'>('upload');
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -281,7 +282,8 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           unit1: 'علبة',
           qty2: 0,
           unit2: 'شريط',
-          stripPrice: stripPriceNum > 0 ? stripPriceNum : undefined,
+          stripPrice: stripPriceNum > 0 ? stripPriceNum : 0,
+          stripStock: 0,
           price2: stripPriceNum > 0 ? stripPriceNum : 0,
           boxStock: qtyNum,
           boxPrice: priceNum
@@ -293,15 +295,24 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       .filter(Boolean) as Medicine[];
   };
 
-  const handleConfirmImport = () => {
+  const handleConfirmImport = async () => {
     const medicinesToImport = getMappedMedicines();
     if (medicinesToImport.length === 0) {
       setErrorMsg('لم يتم العثور على أي أدوية صالحة للاستيراد. يرجى التأكد من عمود اسم الدواء.');
       return;
     }
 
-    onImportMedicines(medicinesToImport, importMode);
-    onClose();
+    setErrorMsg('');
+    setIsSaving(true);
+    try {
+      await onImportMedicines(medicinesToImport, importMode);
+      onClose();
+    } catch (err: any) {
+      console.error('Failed to persist imported medicines:', err);
+      setErrorMsg(err?.message || 'تعذر حفظ الأدوية في السحابة. يرجى التحقق من الاتصال والمحاولة مرة أخرى.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   // Download a sample pre-formatted Excel template for the user
@@ -359,7 +370,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
   return (
     <div
-      onClick={onClose}
+      onClick={() => !isSaving && onClose()}
       className="fixed inset-0 z-50 bg-[#071b2a]/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
       dir="rtl"
     >
@@ -378,14 +389,15 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                 استيراد الأدوية من شيت إكسيل (Excel / CSV)
               </h3>
               <p className="text-xs text-gray-500 mt-0.5">
-                إدخال مخزون صيدليتك بالكامل بضغطة زر واحدة بكل سهولة
+                إدخال مخزون صيدليتك بالكامل بضغطة زر واحدة وحفظه في السحابة
               </p>
             </div>
           </div>
           <button
             type="button"
+            disabled={isSaving}
             onClick={onClose}
-            className="w-9 h-9 rounded-xl bg-gray-100 hover:bg-rose-50 hover:text-rose-600 text-gray-500 flex items-center justify-center cursor-pointer transition-colors"
+            className="w-9 h-9 rounded-xl bg-gray-100 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 text-gray-500 flex items-center justify-center cursor-pointer transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -680,8 +692,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         <div className="pt-4 border-t border-gray-100 flex items-center justify-between gap-3 flex-shrink-0">
           <button
             type="button"
+            disabled={isSaving}
             onClick={onClose}
-            className="px-4 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-bold hover:bg-gray-50 transition-colors cursor-pointer"
+            className="px-4 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-bold hover:bg-gray-50 disabled:opacity-50 transition-colors cursor-pointer"
           >
             إلغاء
           </button>
@@ -690,15 +703,23 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
             <button
               type="button"
               onClick={handleConfirmImport}
-              disabled={!columnMapping.name || !columnMapping.price}
+              disabled={!columnMapping.name || !columnMapping.price || isSaving}
               className={`flex items-center gap-2 px-6 py-2.5 rounded-xl text-white text-xs sm:text-sm font-black shadow-md transition-all cursor-pointer ${
-                !columnMapping.name || !columnMapping.price
+                !columnMapping.name || !columnMapping.price || isSaving
                   ? 'bg-gray-400 cursor-not-allowed'
                   : 'bg-emerald-600 hover:bg-emerald-700 active:scale-95'
               }`}
             >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>تأكيد استيراد {getMappedMedicines().length} صنف إلى المخزون 🚀</span>
+              {isSaving ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4" />
+              )}
+              <span>
+                {isSaving
+                  ? 'جاري حفظ الأدوية في قاعدة البيانات السحابية...'
+                  : `تأكيد استيراد وحفظ ${getMappedMedicines().length} صنف 🚀`}
+              </span>
             </button>
           )}
         </div>

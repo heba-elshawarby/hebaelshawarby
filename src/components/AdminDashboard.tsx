@@ -45,6 +45,7 @@ interface AdminDashboardProps {
   adminRole?: AdminRole;
   onSwitchToOwner?: () => void;
   onOpenDelivery?: () => void;
+  onLockAdmin?: () => void;
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
@@ -58,7 +59,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onAddToCart,
   adminRole = 'owner',
   onSwitchToOwner,
-  onOpenDelivery
+  onOpenDelivery,
+  onLockAdmin
 }) => {
   const [activeTab, setActiveTab] = useState<'orders' | 'customers' | 'missingMedicines' | 'inventory' | 'stats' | 'alternatives' | 'cosmetics' | 'settings'>('orders');
   const [logoUrl, setLogoUrl] = useState<string | null>(() => getPharmacyLogo());
@@ -394,6 +396,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             >
               <span>🔗 الروابط والمشاركة</span>
             </button>
+
+            {onLockAdmin && (
+              <button
+                type="button"
+                onClick={onLockAdmin}
+                className="flex items-center gap-1.5 bg-[#e11d48] hover:bg-[#be123c] text-white px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs"
+                title="قفل لوحة الإدارة وطلب كلمة المرور عند الدخول التالي"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>قفل اللوحة</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -837,7 +851,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className="bg-amber-400 hover:bg-amber-300 text-gray-950 font-black px-6 py-3 rounded-2xl transition-all shadow-md cursor-pointer flex items-center gap-2 mx-auto active:scale-95"
                 >
                   <Crown className="w-5 h-5 text-amber-900" />
-                  <span>دخول برمز صاحب الصيدلية (1234)</span>
+                  <span>دخول بكلمة مرور صاحب الصيدلية</span>
                 </button>
               )}
             </div>
