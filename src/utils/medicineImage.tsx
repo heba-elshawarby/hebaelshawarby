@@ -175,32 +175,33 @@ export function getMedicineImageUrl(
   }
 
   // 3. Check dosage form
-  const doseText = `${medicine.dose || ''} ${medicine.conc || ''} ${nameText} ${medicine.unit1 || ''} ${medicine.unit2 || ''} ${medicine.category || ''}`.toLowerCase();
-  if (doseText.includes('زيت') || doseText.includes('oil')) {
+  const doseText = `${medicine.dose || ''} ${medicine.conc || ''} ${nameText} ${medicine.unit1 || ''} ${medicine.unit2 || ''} ${medicine.category || ''}`
+    .toLowerCase()
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه');
+  if (doseText.includes('زيت') || /\boil\b/.test(doseText)) {
     return DOSAGE_FORM_IMAGES.oil;
   }
-  if (doseText.includes('شامبو') || doseText.includes('shampoo')) {
+  if (doseText.includes('شامبو') || doseText.includes('shampoo') || doseText.includes('بلسم') || doseText.includes('conditioner')) {
     return DOSAGE_FORM_IMAGES.shampoo;
   }
   if (
     doseText.includes('حقن') ||
-    doseText.includes('أمبول') ||
     doseText.includes('امبول') ||
-    doseText.includes('amp') ||
-    doseText.includes('vial') ||
-    doseText.includes('inj')
+    /\b(amp|ampoule|vial|inj|injection)\b/.test(doseText)
   ) {
     return DOSAGE_FORM_IMAGES.injection;
   }
-  if (doseText.includes('بخاخ') || doseText.includes('spray') || doseText.includes('inhaler')) {
+  if (doseText.includes('بخاخ') || doseText.includes('سبراي') || doseText.includes('spray') || doseText.includes('inhaler')) {
     return DOSAGE_FORM_IMAGES.spray;
   }
   if (
     doseText.includes('فوار') ||
-    doseText.includes('أكياس') ||
+    doseText.includes('اكياس') ||
     doseText.includes('كيس') ||
     doseText.includes('sachet') ||
-    doseText.includes('eff')
+    /\beff\b/.test(doseText)
   ) {
     return DOSAGE_FORM_IMAGES.sachet;
   }
@@ -209,10 +210,9 @@ export function getMedicineImageUrl(
     doseText.includes('cream') ||
     doseText.includes('مرهم') ||
     doseText.includes('ointment') ||
+    /\b(gel|lotion)\b/.test(doseText) ||
     doseText.includes('جل') ||
-    doseText.includes('gel') ||
-    doseText.includes('لوشن') ||
-    doseText.includes('lotion')
+    doseText.includes('لوشن')
   ) {
     return DOSAGE_FORM_IMAGES.cream;
   }
@@ -221,17 +221,19 @@ export function getMedicineImageUrl(
     doseText.includes('syrup') ||
     doseText.includes('suspension') ||
     doseText.includes('معلق') ||
-    doseText.includes('زجاجة')
+    doseText.includes('زجاجه') ||
+    doseText.includes('محلول') ||
+    doseText.includes('مضمضه')
   ) {
     return DOSAGE_FORM_IMAGES.syrup;
   }
-  if (doseText.includes('قطرة') || doseText.includes('نقط') || doseText.includes('drops')) {
+  if (doseText.includes('قطره') || doseText.includes('نقط') || doseText.includes('drops')) {
     return DOSAGE_FORM_IMAGES.drops;
   }
   if (doseText.includes('كبسول') || doseText.includes('capsule')) {
     return DOSAGE_FORM_IMAGES.capsule;
   }
-  if (doseText.includes('عبوة') || doseText.includes('pack') || doseText.includes('box')) {
+  if (doseText.includes('عبوه') || doseText.includes('pack') || doseText.includes('box')) {
     return DOSAGE_FORM_IMAGES.pack;
   }
 

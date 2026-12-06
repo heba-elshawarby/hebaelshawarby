@@ -75,13 +75,23 @@ export const MEDICINE_CATEGORIES: CategoryDef[] = [
   },
   {
     id: 'syrup',
-    name: 'أدوية شراب',
+    name: 'أدوية شراب وزجاجات',
     icon: '🥄',
     dept: 'medicines',
-    description: 'أدوية الشراب والمعلقات ونقط الفم للأطفال والكبار',
+    description: 'أدوية الشراب والزجاجات والمعلقات والمحاليل والمضمضة للأطفال والكبار',
     accentColor: '#d97706',
     badgeBg: 'bg-amber-50',
     badgeText: 'text-amber-800'
+  },
+  {
+    id: 'drops_sprays',
+    name: 'بخاخات وقطرات طبية',
+    icon: '💧',
+    dept: 'medicines',
+    description: 'بخاخات الأنف والفم والصدر، القطرات، ونقط الأطفال العلاجية',
+    accentColor: '#0284c7',
+    badgeBg: 'bg-sky-50',
+    badgeText: 'text-sky-800'
   },
   {
     id: 'antibiotic',
@@ -191,10 +201,20 @@ export const COSMETICS_CATEGORIES: CategoryDef[] = [
     name: 'شامبو وعناية بالشعر',
     icon: '🧴',
     dept: 'cosmetics',
-    description: 'شامبو، بلسم، حمام كريم، وعلاجات تساقط وقشرة الشعر',
+    description: 'شامبو، بلسم، حمام كريم، وسبراي وعلاجات الشعر',
     accentColor: '#be185d',
     badgeBg: 'bg-pink-50',
     badgeText: 'text-pink-800'
+  },
+  {
+    id: 'cosmetic_sprays',
+    name: 'سبراي ومعطرات عناية',
+    icon: '💨',
+    dept: 'cosmetics',
+    description: 'سبراي للجسم، مزيلات عرق، مياه حرارية، ومعطرات',
+    accentColor: '#9333ea',
+    badgeBg: 'bg-purple-50',
+    badgeText: 'text-purple-800'
   },
   {
     id: 'oils_serum',
@@ -221,7 +241,7 @@ export const COSMETICS_CATEGORIES: CategoryDef[] = [
     name: 'غسول وعناية شخصية',
     icon: '🧼',
     dept: 'cosmetics',
-    description: 'غسول للوجه، صابون طبي، مزيلات عرق، وعناية يومية',
+    description: 'غسول للوجه والجسم، صابون طبي، وعناية يومية',
     accentColor: '#0d9488',
     badgeBg: 'bg-teal-50',
     badgeText: 'text-teal-800'
@@ -297,25 +317,93 @@ export const STORE_CATEGORIES: CategoryDef[] = [
   ...MENS_CATEGORIES
 ];
 
+function normCatText(s: string): string {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
+    .replace(/ـ/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .trim();
+}
+
+function hasWord(text: string, word: string): boolean {
+  return new RegExp(`(^|[^a-z])${word}([^a-z]|$)`, 'i').test(text);
+}
+
+const SPECIFIC_MEDICAL_CATEGORY_IDS = new Set([
+  'syrup',
+  'drops_sprays',
+  'antibiotic',
+  'pain',
+  'diabetes',
+  'hypertension',
+  'digestive',
+  'vitamins',
+  'cold_flu',
+  'otc'
+]);
+
+const MEDICINAL_SPRAY_KEYWORDS = [
+  'بخاخ انف', 'بخاخ للانف', 'بخاخ فم', 'بخاخ للفم', 'بخاخ حلق', 'بخاخ للحلق',
+  'بخاخ صدر', 'بخاخ للصدر', 'بخاخ ربو', 'بخاخ تنفس', 'بخاخ اذن', 'بخاخ جروح',
+  'بخاخ مطهر', 'بخاخ مخدر', 'بخاخ بنج', 'بخاخ مسكن', 'بخاخ موضعي', 'سبراي انف',
+  'سبراي فم', 'سبراي حلق', 'سبراي مسكن', 'سبراي موضعي', 'سبراي مخدر', 'سبراي بنج',
+  'سبراي مطهر', 'سبراي جروح', 'سبراي حروق', 'nasal spray', 'throat spray',
+  'mouth spray', 'oral spray', 'ear spray', 'pain spray', 'inhaler', 'اوتريفين',
+  'اوترفين', 'otrivin', 'نازونكس', 'nasonex', 'افاميس', 'avamys', 'فليكسونيز',
+  'flixonase', 'رينوكورت', 'rhinocort', 'فنتولين', 'ventolin', 'سيريتايد',
+  'seretide', 'سيمبيكورت', 'symbicort', 'بالميكورت', 'pulmicort', 'سينومارين',
+  'sinomarin', 'فيزيومير', 'physiomer', 'ماء بحر', 'تانتوم', 'tantum', 'بي بي سي',
+  'فولتارين سبراي', 'فولتارين بخاخ', 'voltaren spray', 'ريباريل', 'reparil',
+  'ديب فريز', 'deep freeze', 'ليدوكايين', 'lidocaine', 'بيتادين', 'betadine',
+  'هيلوسول', 'healosol', 'لاميزيل', 'lamisil'
+];
+
+function isMedicinalSpray(text: string): boolean {
+  return MEDICINAL_SPRAY_KEYWORDS.some((kw) => text.includes(kw));
+}
+
+function isMedicinalLiquidOrBottle(text: string): boolean {
+  return (
+    text.includes('شراب') ||
+    text.includes('syrup') ||
+    text.includes('معلق') ||
+    text.includes('suspension') ||
+    text.includes('مضمضه') ||
+    text.includes('غرغره') ||
+    text.includes('mouthwash') ||
+    text.includes('gargle') ||
+    text.includes('محلول') ||
+    text.includes('solution') ||
+    text.includes('اليكسير') ||
+    text.includes('elixir') ||
+    text.includes('قطره') ||
+    text.includes('نقط') ||
+    text.includes('drops') ||
+    isMedicinalSpray(text)
+  );
+}
+
 /**
  * Determine the department of a medicine:
  * Returns 'medicines', 'cosmetics', or 'mens'
  */
 export function getMedicineDepartment(m: Medicine): 'medicines' | 'cosmetics' | 'mens' {
-  // 1. Explicit department property
+  // 1. Explicit non-default department property
   if (m.department === 'mens') return 'mens';
   if (m.department === 'cosmetics') return 'cosmetics';
-  if (m.department === 'medicines') return 'medicines';
 
   // 2. Check explicit category field
   if (m.category) {
-    const c = m.category.toLowerCase();
+    const c = normCatText(m.category);
     if (
       c.startsWith('mens') ||
       c === 'all_mens' ||
       c.includes('رجال') ||
-      c.includes('حيوية') ||
-      c.includes('واقي') ||
+      c.includes('حيويه') ||
+      (c.includes('واقي') && !c.includes('شمس')) ||
       c.includes('وافي') ||
       c.includes('condom') ||
       c.includes('منشط')
@@ -325,35 +413,32 @@ export function getMedicineDepartment(m: Medicine): 'medicines' | 'cosmetics' | 
     if (
       c === 'cosmetics' ||
       c === 'all_cosmetics' ||
+      c === 'hair_shampoo' ||
+      c === 'cosmetic_sprays' ||
+      c === 'oils_serum' ||
+      c === 'creams_moisturizer' ||
+      c === 'cleanser_face' ||
+      c === 'sunscreen_beauty' ||
+      c === 'baby_care' ||
       c.startsWith('cosmetic') ||
       c.includes('hair') ||
       c.includes('shampoo') ||
-      c.includes('oil') ||
+      hasWord(c, 'oil') ||
       c.includes('cream') ||
       c.includes('cleanser') ||
       c.includes('تجميل') ||
-      c.includes('مستحضر') ||
       c.includes('شامبو') ||
       c.includes('زيت') ||
       c.includes('كريم') ||
-      c.includes('بشرة') ||
+      c.includes('بشره') ||
       c.includes('شعر') ||
-      c.includes('غسول')
+      c.includes('غسول') ||
+      c.includes('سبراي')
     ) {
       return 'cosmetics';
     }
     if (
-      c === 'medicines' ||
-      c === 'all_meds' ||
-      c === 'syrup' ||
-      c === 'antibiotic' ||
-      c === 'pain' ||
-      c === 'diabetes' ||
-      c === 'hypertension' ||
-      c === 'digestive' ||
-      c === 'vitamins' ||
-      c === 'cold_flu' ||
-      c === 'otc' ||
+      SPECIFIC_MEDICAL_CATEGORY_IDS.has(c) ||
       c.includes('دواء') ||
       c.includes('شراب') ||
       c.includes('مضاد') ||
@@ -365,7 +450,12 @@ export function getMedicineDepartment(m: Medicine): 'medicines' | 'cosmetics' | 
     }
   }
 
-  const text = `${m.name || ''} ${m.nameAr || ''} ${m.nameEn || ''} ${m.active || ''} ${m.group || ''} ${m.dose || ''} ${m.details || ''}`.toLowerCase();
+  // Respect explicit medicines department only if category is also a specific medical subcategory
+  if (m.department === 'medicines' && m.category && SPECIFIC_MEDICAL_CATEGORY_IDS.has(normCatText(m.category))) {
+    return 'medicines';
+  }
+
+  const text = normCatText(`${m.name || ''} ${m.nameAr || ''} ${m.nameEn || ''} ${m.active || ''} ${m.group || ''} ${m.dose || ''} ${m.details || ''}`);
 
   // 3. Men's Vitality & Protection Keywords (Top priority check)
   const isCondomOrProtection =
@@ -378,47 +468,26 @@ export function getMedicineDepartment(m: Medicine): 'medicines' | 'cosmetics' | 
     text.includes('مزلق حميمي');
 
   const mensVitalityKeywords = [
-    'فياجرا',
-    'viagra',
-    'سياليس',
-    'cialis',
-    'سيلدينافيل',
-    'sildenafil',
-    'تادالافيل',
-    'tadalafil',
-    'فاردينافيل',
-    'vardenafil',
-    'ليفيترا',
-    'levitra',
-    'سنافي',
-    'snafi',
-    'اريك',
-    'erec',
-    'كاماجرا',
-    'kamagra',
-    'دابوكستين',
-    'dapoxetine',
-    'بريلجي',
-    'priligy',
-    'جويبوكس',
-    'joypox',
-    'فايركتا',
-    'firecta',
-    'نيرهاسيلدا',
-    'nerhasilda',
-    'تادالونج',
-    'tadalong',
-    'حيوية الرجل',
-    'صحة الرجل'
+    'فياجرا', 'viagra', 'سياليس', 'cialis', 'سيلدينافيل', 'sildenafil',
+    'تادالافيل', 'tadalafil', 'فاردينافيل', 'vardenafil', 'ليفيترا', 'levitra',
+    'سنافي', 'snafi', 'اريك', 'erec', 'كاماجرا', 'kamagra', 'دابوكستين',
+    'dapoxetine', 'بريلجي', 'priligy', 'جويبوكس', 'joypox', 'فايركتا',
+    'firecta', 'نيرهاسيلدا', 'nerhasilda', 'تادالونج', 'tadalong',
+    'حيويه الرجل', 'صحه الرجل'
   ];
 
   if (isCondomOrProtection || mensVitalityKeywords.some((kw) => text.includes(kw))) {
     return 'mens';
   }
 
-  // 4. Check dose form or unit for cosmetics
-  const dose = (m.dose || '').toLowerCase();
-  const unit1 = (m.unit1 || '').toLowerCase();
+  // 4. Medicinal liquids, syrups, drops, and medicinal sprays stay in 'medicines'
+  if (isMedicinalLiquidOrBottle(text)) {
+    return 'medicines';
+  }
+
+  // 5. Check dose form or unit for cosmetics
+  const dose = normCatText(m.dose || '');
+  const unit1 = normCatText(m.unit1 || '');
   if (
     dose.includes('شامبو') ||
     dose.includes('زيت') ||
@@ -433,53 +502,40 @@ export function getMedicineDepartment(m: Medicine): 'medicines' | 'cosmetics' | 
     return 'cosmetics';
   }
 
-  // 5. Keyword scan for Cosmetics
+  // 6. Keyword scan for Cosmetics (including shampoos & cosmetic sprays)
   const cosmeticKeywords = [
-    'شامبو',
-    'shampoo',
-    'زيت شعر',
-    'زيت لوز',
-    'زيت جوز',
-    'زيت زيتون',
-    'سيروم',
-    'serum',
-    'غسول',
-    'cleanser',
-    'face wash',
-    'body wash',
-    'سيرافيه',
-    'cerave',
-    'لاروش',
-    'la roche',
-    'بيبانثين',
-    'bepanthen',
-    'فازلين',
-    'vaseline',
-    'واقي شمس',
-    'sunscreen',
-    'sun block',
-    'لوشن',
-    'lotion',
-    'مرطب',
-    'تفتيح',
-    'تجميل',
-    'عناية بالبشرة',
-    'عناية بالشعر',
-    'مزيل عرق',
-    'deodorant',
-    'معجون اسنان',
-    'toothpaste',
-    'بلسم',
-    'conditioner',
-    'حمام كريم',
-    'سكراب',
-    'scrub'
+    'شامبو', 'شامبوا', 'shampoo', 'بلسم', 'conditioner', 'حمام كريم', 'حمام زيت',
+    'سيروم', 'serum', 'غسول', 'cleanser', 'face wash', 'body wash', 'شاور', 'shower',
+    'سيرافيه', 'cerave', 'لاروش', 'la roche', 'فيشي', 'vichy', 'يورياج', 'uriage',
+    'بيوديرما', 'bioderma', 'افين', 'avene', 'جارنيه', 'garnier', 'لوريال', 'loreal', "l'oreal",
+    'بيبانثين', 'bepanthen', 'فازلين', 'vaseline', 'نيفيا', 'nivea', 'دوف', 'dove',
+    'ريكسونا', 'rexona', 'اكس', 'فوج', 'انشانتر', 'enchanteur', 'جونسون', 'johnson',
+    'سانوسان', 'sanosan', 'موستيلا', 'mustela', 'واقي شمس', 'صن بلوك', 'sunscreen',
+    'sun block', 'sunblock', 'لوشن', 'lotion', 'مرطب', 'ترطيب', 'تفتيح', 'تجميل',
+    'عنايه بالبشره', 'عنايه بالشعر', 'مزيل عرق', 'ديودرنت', 'deodorant', 'رول اون',
+    'معجون اسنان', 'toothpaste', 'سكراب', 'scrub', 'تونر', 'toner', 'ميسيلار', 'micellar',
+    'سبراي جسم', 'بودي سبراي', 'body spray', 'سبراي شعر', 'بخاخ شعر', 'hair spray',
+    'ميست', 'معطر', 'برفان', 'كولونيا', 'perfume', 'سبراي', 'spray', 'كريم', 'cream'
   ];
 
   for (const kw of cosmeticKeywords) {
     if (text.includes(kw)) {
       return 'cosmetics';
     }
+  }
+
+  if (
+    hasWord(text, 'oil') ||
+    text.includes('زيت شعر') ||
+    text.includes('زيت لوز') ||
+    text.includes('زيت جوز') ||
+    text.includes('زيت زيتون') ||
+    text.includes('زيت') ||
+    hasWord(text, 'mist') ||
+    hasWord(text, 'axe') ||
+    hasWord(text, 'fogg')
+  ) {
+    return 'cosmetics';
   }
 
   // Fallback default: medicines
@@ -492,37 +548,38 @@ export function getMedicineDepartment(m: Medicine): 'medicines' | 'cosmetics' | 
 export function getMedicineCategory(m: Medicine): string {
   const dept = getMedicineDepartment(m);
 
-  // 1. Direct category match if set
+  // 1. Direct specific category match if set (ignore generic placeholders so smart detection runs)
   if (m.category) {
-    const c = m.category.toLowerCase();
+    const c = normCatText(m.category);
     // Men's Health matches
-    if (c === 'mens_protection' || c.includes('واقي') || c.includes('وافي') || c.includes('condom') || c.includes('durex')) return 'mens_protection';
+    if (c === 'mens_protection' || (c.includes('واقي') && !c.includes('شمس')) || c.includes('وافي') || c.includes('condom') || c.includes('durex')) return 'mens_protection';
     if (c === 'mens_supplements' || c.includes('جنسنج') || c.includes('رويال') || c.includes('ginseng')) return 'mens_supplements';
     if (c === 'mens_vitality' || c.includes('مقوي') || c.includes('منشط') || c.includes('فياجرا') || c.includes('سياليس')) return 'mens_vitality';
-    if (c === 'all_mens' || c.startsWith('mens')) return 'all_mens';
+    if (c === 'all_mens') return 'all_mens';
 
-    // Cosmetics matches
+    // Cosmetics specific matches
     if (c === 'hair_shampoo' || c.includes('شامبو') || c.includes('shampoo')) return 'hair_shampoo';
-    if (c === 'oils_serum' || c.includes('زيت') || c.includes('سيروم') || c.includes('oil') || c.includes('serum')) return 'oils_serum';
+    if (c === 'cosmetic_sprays' || (c.includes('سبراي') && dept === 'cosmetics')) return 'cosmetic_sprays';
+    if (c === 'oils_serum' || c.includes('زيت') || c.includes('سيروم') || hasWord(c, 'oil') || c.includes('serum')) return 'oils_serum';
     if (c === 'creams_moisturizer' || c.includes('كريم') || c.includes('ترطيب') || c.includes('cream')) return 'creams_moisturizer';
     if (c === 'cleanser_face' || c.includes('غسول') || c.includes('cleanser')) return 'cleanser_face';
     if (c === 'sunscreen_beauty' || c.includes('واقي شمس') || c.includes('sunscreen')) return 'sunscreen_beauty';
-    if (c === 'baby_care' || c.includes('أطفال') || c.includes('طفل') || c.includes('baby')) return 'baby_care';
-    if (c === 'cosmetics' || c === 'all_cosmetics') return 'all_cosmetics';
+    if (c === 'baby_care' || c.includes('اطفال') || c.includes('طفل') || c.includes('baby')) return 'baby_care';
 
-    // Medicine matches
-    if (c === 'syrup' || c.includes('شراب') || c.includes('syrup')) return 'syrup';
+    // Medicine specific matches
+    if (c === 'drops_sprays' || c.includes('قطر') || c.includes('بخاخ')) return 'drops_sprays';
+    if (c === 'syrup' || c.includes('شراب') || c.includes('زجاج') || c.includes('syrup')) return 'syrup';
     if (c === 'antibiotic' || c.includes('مضاد') || c.includes('antibiotic')) return 'antibiotic';
-    if (c === 'pain' || c.includes('مسكن') || c.includes('حرارة') || c.includes('pain')) return 'pain';
+    if (c === 'pain' || c.includes('مسكن') || c.includes('حراره') || c.includes('pain')) return 'pain';
     if (c === 'diabetes' || c.includes('سكر') || c.includes('diabetes')) return 'diabetes';
     if (c === 'hypertension' || c.includes('ضغط') || c.includes('قلب') || c.includes('hypertension')) return 'hypertension';
-    if (c === 'digestive' || c.includes('هضم') || c.includes('معدة') || c.includes('digestive')) return 'digestive';
+    if (c === 'digestive' || c.includes('هضم') || c.includes('معده') || c.includes('digestive')) return 'digestive';
     if (c === 'vitamins' || c.includes('فيتامين') || c.includes('مكمل') || c.includes('vitamin')) return 'vitamins';
-    if (c === 'cold_flu' || c.includes('برد') || c.includes('إنفلونزا') || c.includes('flu') || c.includes('cold')) return 'cold_flu';
-    if (c === 'otc' || c.includes('otc') || c.includes('بدون وصفة')) return 'otc';
+    if (c === 'cold_flu' || c.includes('برد') || c.includes('انفلونزا') || c.includes('flu') || c.includes('cold')) return 'cold_flu';
+    if (c === 'otc' || c === 'بدون وصفه') return 'otc';
   }
 
-  const text = `${m.name || ''} ${m.nameAr || ''} ${m.nameEn || ''} ${m.active || ''} ${m.group || ''} ${m.dose || ''} ${m.details || ''}`.toLowerCase();
+  const text = normCatText(`${m.name || ''} ${m.nameAr || ''} ${m.nameEn || ''} ${m.active || ''} ${m.group || ''} ${m.dose || ''} ${m.details || ''} ${m.unit1 || ''}`);
 
   // If department is Men's Health & Vitality
   if (dept === 'mens') {
@@ -534,7 +591,7 @@ export function getMedicineCategory(m: Medicine): string {
       text.includes('ديوركس') ||
       text.includes('durex') ||
       text.includes('مزلق') ||
-      text.includes('حماية')
+      text.includes('حمايه')
     ) {
       return 'mens_protection';
     }
@@ -557,46 +614,71 @@ export function getMedicineCategory(m: Medicine): string {
 
   // If department is Cosmetics
   if (dept === 'cosmetics') {
-    if (text.includes('شامبو') || text.includes('shampoo') || text.includes('بلسم') || text.includes('شعر')) {
-      return 'hair_shampoo';
-    }
-    if (text.includes('زيت') || text.includes('oil') || text.includes('سيروم') || text.includes('serum')) {
-      return 'oils_serum';
-    }
-    if (text.includes('غسول') || text.includes('cleanser') || text.includes('صابون') || text.includes('مزيل عرق')) {
-      return 'cleanser_face';
-    }
-    if (text.includes('واقي شمس') || text.includes('sunscreen') || text.includes('sun block') || text.includes('مكياج')) {
-      return 'sunscreen_beauty';
-    }
-    if (text.includes('طفل') || text.includes('اطفال') || text.includes('بيبي') || text.includes('حفاض')) {
+    if (text.includes('طفل') || text.includes('اطفال') || text.includes('بيبي') || text.includes('حفاض') || text.includes('جونسون') || text.includes('سانوسان') || text.includes('موستيلا')) {
       return 'baby_care';
     }
-    if (text.includes('كريم') || text.includes('cream') || text.includes('ترطيب') || text.includes('مرطب') || text.includes('لوشن')) {
+    if (text.includes('شامبو') || text.includes('شامبوا') || text.includes('shampoo') || text.includes('بلسم') || text.includes('conditioner') || text.includes('حمام كريم') || text.includes('حمام زيت') || text.includes('سبراي شعر') || text.includes('بخاخ شعر') || text.includes('hair spray') || text.includes('شعر')) {
+      return 'hair_shampoo';
+    }
+    if (text.includes('واقي شمس') || text.includes('صن بلوك') || text.includes('sunscreen') || text.includes('sun block') || text.includes('sunblock') || text.includes('مكياج')) {
+      return 'sunscreen_beauty';
+    }
+    if (text.includes('زيت') || hasWord(text, 'oil') || text.includes('سيروم') || text.includes('serum')) {
+      return 'oils_serum';
+    }
+    if (text.includes('سبراي') || text.includes('بخاخ') || text.includes('spray') || hasWord(text, 'mist') || text.includes('ميست') || text.includes('معطر') || text.includes('برفان') || text.includes('كولونيا') || text.includes('perfume') || text.includes('ديودرنت')) {
+      return 'cosmetic_sprays';
+    }
+    if (text.includes('غسول') || text.includes('cleanser') || text.includes('face wash') || text.includes('body wash') || text.includes('شاور') || text.includes('shower') || text.includes('صابون') || text.includes('مزيل عرق') || text.includes('deodorant') || text.includes('تونر') || text.includes('ميسيلار')) {
+      return 'cleanser_face';
+    }
+    if (text.includes('كريم') || text.includes('cream') || text.includes('ترطيب') || text.includes('مرطب') || text.includes('لوشن') || text.includes('lotion')) {
       return 'creams_moisturizer';
     }
     return 'all_cosmetics';
   }
 
   // If department is Medicines:
-  // 1. Syrups & Liquids
+  // 1. Medicinal Drops & Sprays
+  if (
+    isMedicinalSpray(text) ||
+    text.includes('بخاخ') ||
+    text.includes('سبراي') ||
+    text.includes('spray') ||
+    text.includes('inhaler') ||
+    text.includes('قطره') ||
+    text.includes('نقط') ||
+    text.includes('drops')
+  ) {
+    return 'drops_sprays';
+  }
+
+  // 2. Syrups, Bottles & Oral Liquids
   if (
     text.includes('شراب') ||
     text.includes('syrup') ||
     text.includes('معلق') ||
     text.includes('suspension') ||
-    text.includes('نقط فم') ||
-    text.includes('oral drops')
+    text.includes('زجاجه') ||
+    text.includes('bottle') ||
+    text.includes('محلول') ||
+    text.includes('solution') ||
+    text.includes('مضمضه') ||
+    text.includes('غرغره') ||
+    text.includes('mouthwash') ||
+    text.includes('gargle') ||
+    text.includes('اليكسير') ||
+    text.includes('elixir')
   ) {
     return 'syrup';
   }
 
-  // 2. Antibiotics
+  // 3. Antibiotics
   if (
     text.includes('مضاد حيوي') ||
-    text.includes('مضادات حيوية') ||
+    text.includes('مضادات حيويه') ||
     text.includes('antibiotic') ||
-    text.includes('أوجمنتين') ||
+    text.includes('اوجمنتين') ||
     text.includes('augmentin') ||
     text.includes('هاي بيوتك') ||
     text.includes('hibiotic') ||
@@ -604,7 +686,7 @@ export function getMedicineCategory(m: Medicine): string {
     text.includes('clavulanic') ||
     text.includes('زيثروماكس') ||
     text.includes('zithromax') ||
-    text.includes('أزيثروميسين') ||
+    text.includes('ازيثروميسين') ||
     text.includes('azithromycin') ||
     text.includes('كيبوريكس') ||
     text.includes('ceporex') ||
@@ -616,13 +698,13 @@ export function getMedicineCategory(m: Medicine): string {
     text.includes('ciprofloxacin') ||
     text.includes('سيفوتاكس') ||
     text.includes('cefotax') ||
-    text.includes('أموكسيسيلين') ||
+    text.includes('اموكسيسيلين') ||
     text.includes('amoxicillin')
   ) {
     return 'antibiotic';
   }
 
-  // 3. Cold & Flu
+  // 4. Cold & Flu
   if (
     text.includes('كونجستال') ||
     text.includes('congestal') ||
@@ -630,17 +712,17 @@ export function getMedicineCategory(m: Medicine): string {
     text.includes('كومتركس') ||
     text.includes('comtrex') ||
     text.includes('فلو') ||
-    text.includes('flu') ||
+    hasWord(text, 'flu') ||
     text.includes('برد') ||
     text.includes('رشح') ||
     text.includes('احتقان') ||
     text.includes('كولد') ||
-    text.includes('cold')
+    hasWord(text, 'cold')
   ) {
     return 'cold_flu';
   }
 
-  // 4. Diabetes
+  // 5. Diabetes
   if (
     text.includes('سكر') ||
     text.includes('سكري') ||
@@ -649,7 +731,7 @@ export function getMedicineCategory(m: Medicine): string {
     text.includes('glucophage') ||
     text.includes('ميتفورمين') ||
     text.includes('metformin') ||
-    text.includes('أماريل') ||
+    text.includes('اماريل') ||
     text.includes('amaryl') ||
     text.includes('جليمبيريد') ||
     text.includes('glimepiride') ||
@@ -665,13 +747,13 @@ export function getMedicineCategory(m: Medicine): string {
     text.includes('diamicron') ||
     text.includes('فورسيجا') ||
     text.includes('forxiga') ||
-    text.includes('إنسولين') ||
+    text.includes('انسولين') ||
     text.includes('insulin')
   ) {
     return 'diabetes';
   }
 
-  // 5. Blood pressure & Heart
+  // 6. Blood pressure & Heart
   if (
     text.includes('ضغط') ||
     text.includes('الضغط') ||
@@ -684,39 +766,39 @@ export function getMedicineCategory(m: Medicine): string {
     text.includes('bisoprolol') ||
     text.includes('نورفاسك') ||
     text.includes('norvasc') ||
-    text.includes('أملوديبين') ||
+    text.includes('املوديبين') ||
     text.includes('amlodipine') ||
     text.includes('كابوتين') ||
     text.includes('capoten') ||
     text.includes('كابوتريل') ||
     text.includes('captopril') ||
-    text.includes('إكسفورج') ||
+    text.includes('اكسفورج') ||
     text.includes('exforge') ||
     text.includes('فالسارتان') ||
     text.includes('valsartan') ||
     text.includes('ناتريليكس') ||
     text.includes('natrilix') ||
-    text.includes('إنديرال') ||
+    text.includes('انديرال') ||
     text.includes('inderal')
   ) {
     return 'hypertension';
   }
 
-  // 6. Digestive & Stomach
+  // 7. Digestive & Stomach
   if (
     text.includes('هضم') ||
-    text.includes('معدة') ||
-    text.includes('حموضة') ||
-    text.includes('إسهال') ||
+    text.includes('معده') ||
+    text.includes('حموضه') ||
+    text.includes('اسهال') ||
     text.includes('digestive') ||
     text.includes('stomach') ||
     text.includes('antinal') ||
-    text.includes('أنتينال') ||
+    text.includes('انتينال') ||
     text.includes('نيفوروكسازيد') ||
     text.includes('nifuroxazide') ||
     text.includes('جاستروزول') ||
     text.includes('gastrozole') ||
-    text.includes('أوميبرازول') ||
+    text.includes('اوميبرازول') ||
     text.includes('omeprazole') ||
     text.includes('كونترولوك') ||
     text.includes('controloc') ||
@@ -731,12 +813,12 @@ export function getMedicineCategory(m: Medicine): string {
     return 'digestive';
   }
 
-  // 7. Vitamins & Supplements
+  // 8. Vitamins & Supplements
   if (
     text.includes('فيتامين') ||
     text.includes('مكمل') ||
     text.includes('vitamin') ||
-    text.includes('أوميجا') ||
+    text.includes('اوميجا') ||
     text.includes('omega') ||
     text.includes('زنك') ||
     text.includes('zinc') ||
@@ -750,10 +832,10 @@ export function getMedicineCategory(m: Medicine): string {
     return 'vitamins';
   }
 
-  // 8. Pain & Fever
+  // 9. Pain & Fever
   if (
     text.includes('مسكن') ||
-    text.includes('حرارة') ||
+    text.includes('حراره') ||
     text.includes('صداع') ||
     text.includes('بانادول') ||
     text.includes('panadol') ||
@@ -761,7 +843,7 @@ export function getMedicineCategory(m: Medicine): string {
     text.includes('paracetamol') ||
     text.includes('بروفين') ||
     text.includes('brufen') ||
-    text.includes('إيبوبروفين') ||
+    text.includes('ايبوبروفين') ||
     text.includes('ibuprofen') ||
     text.includes('كيتوفان') ||
     text.includes('ketofan') ||
@@ -773,12 +855,61 @@ export function getMedicineCategory(m: Medicine): string {
     return 'pain';
   }
 
-  // 9. OTC
+  // 10. OTC
   if (m.otc && m.otc.toLowerCase().includes('otc')) {
     return 'otc';
   }
 
   return 'other_meds';
+}
+
+export function inferDefaultUnit1(m: Partial<Medicine>): string {
+  const existing = (m.unit1 || '').trim();
+  const text = normCatText(`${m.name || ''} ${m.nameAr || ''} ${m.nameEn || ''} ${m.dose || ''} ${m.details || ''}`);
+
+  const isBottleForm =
+    text.includes('زجاجه') ||
+    text.includes('bottle') ||
+    text.includes('شامبو') ||
+    text.includes('شامبوا') ||
+    text.includes('shampoo') ||
+    text.includes('بلسم') ||
+    text.includes('conditioner') ||
+    text.includes('شراب') ||
+    text.includes('syrup') ||
+    text.includes('معلق') ||
+    text.includes('suspension') ||
+    text.includes('مضمضه') ||
+    text.includes('mouthwash') ||
+    text.includes('محلول') ||
+    text.includes('solution') ||
+    text.includes('غسول') ||
+    text.includes('لوشن') ||
+    text.includes('lotion') ||
+    text.includes('سيروم') ||
+    text.includes('serum') ||
+    text.includes('زيت') ||
+    hasWord(text, 'oil');
+
+  const isSprayOrTubeForm =
+    text.includes('سبراي') ||
+    text.includes('spray') ||
+    text.includes('بخاخ') ||
+    text.includes('inhaler') ||
+    text.includes('قطره') ||
+    text.includes('نقط') ||
+    text.includes('drops') ||
+    text.includes('كريم') ||
+    text.includes('cream') ||
+    text.includes('مرهم') ||
+    text.includes('ointment');
+
+  if (existing && existing !== 'علبة' && existing !== 'علبه') {
+    return existing;
+  }
+  if (isBottleForm) return 'زجاجة';
+  if (isSprayOrTubeForm) return 'عبوة';
+  return existing || 'علبة';
 }
 
 export function getCategoryBadgeInfo(categoryId: string): {
@@ -800,7 +931,9 @@ export function getCategoryBadgeInfo(categoryId: string): {
 
     // Medicine categories
     case 'syrup':
-      return { label: 'شراب وسوائل', icon: '🥄', className: 'bg-amber-50 text-amber-800 border-amber-200', dept: 'medicines' };
+      return { label: 'شراب وزجاجات', icon: '🥄', className: 'bg-amber-50 text-amber-800 border-amber-200', dept: 'medicines' };
+    case 'drops_sprays':
+      return { label: 'بخاخات وقطرات', icon: '💧', className: 'bg-sky-50 text-sky-800 border-sky-200', dept: 'medicines' };
     case 'antibiotic':
       return { label: 'مضاد حيوي', icon: '💊', className: 'bg-rose-50 text-rose-800 border-rose-200', dept: 'medicines' };
     case 'pain':
@@ -824,6 +957,8 @@ export function getCategoryBadgeInfo(categoryId: string): {
     // Cosmetics categories
     case 'hair_shampoo':
       return { label: 'شامبو وشعر', icon: '🧴', className: 'bg-pink-50 text-pink-800 border-pink-200', dept: 'cosmetics' };
+    case 'cosmetic_sprays':
+      return { label: 'سبراي ومعطرات', icon: '💨', className: 'bg-purple-50 text-purple-800 border-purple-200', dept: 'cosmetics' };
     case 'oils_serum':
       return { label: 'زيوت وسيروم', icon: '🫒', className: 'bg-amber-50 text-amber-900 border-amber-200', dept: 'cosmetics' };
     case 'creams_moisturizer':

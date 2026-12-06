@@ -2,6 +2,8 @@ import React, { useState, useRef } from 'react';
 import * as XLSX from 'xlsx';
 import { Medicine } from '../types';
 import { getMedicineImageUrl } from '../utils/medicineImage';
+import { isMedicineDivisibleIntoStrips, normalizeMedicineClassificationAndUnits } from '../services/api';
+import { getMedicineCategory, getCategoryBadgeInfo } from '../utils/categories';
 import {
   FileSpreadsheet,
   Upload,
@@ -214,10 +216,10 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           }
         }
 
-        // 4. Strip Price
-        const stripPriceNum = columnMapping.stripPrice
+        // 4. Strip Price (only applied for tablets & capsules)
+        const explicitStripPriceNum = columnMapping.stripPrice
           ? parseFloat(String(row[columnMapping.stripPrice] || '0').replace(/[^0-9.]/g, '')) || 0
-          : (priceNum > 0 ? Number((priceNum / 2).toFixed(2)) : 0);
+          : 0;
 
         // 5. Clean Barcode (filter out dummy barcodes like 0, -, null)
         let rawBarcode = columnMapping.barcode ? String(row[columnMapping.barcode] || '').trim() : '';
@@ -266,7 +268,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           ? `b_${cleanBarcode}_${idx + 1}`
           : `med_${idx + 1}_${Date.now()}`;
 
-        const medItem: Medicine = {
+        const draftItem: Medicine = {
           id: uniqueId,
           code: cleanCode || String(idx + 1),
           barcode: cleanBarcode,
@@ -281,14 +283,28 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           qty1: qtyNum,
           unit1: 'علبة',
           qty2: 0,
-          unit2: 'شريط',
-          stripPrice: stripPriceNum > 0 ? stripPriceNum : 0,
+          unit2: '',
+          stripPrice: 0,
           stripStock: 0,
-          price2: stripPriceNum > 0 ? stripPriceNum : 0,
+          price2: 0,
           boxStock: qtyNum,
           boxPrice: priceNum
         };
 
+        const isDivisible = isMedicineDivisibleIntoStrips(draftItem);
+        if (isDivisible) {
+          const resolvedStripPrice =
+            explicitStripPriceNum > 0
+              ? explicitStripPriceNum
+              : priceNum > 0
+              ? Number((priceNum / 2).toFixed(2))
+              : 0;
+          draftItem.unit2 = 'شريط';
+          draftItem.stripPrice = resolvedStripPrice;
+          draftItem.price2 = resolvedStripPrice;
+        }
+
+        const medItem = normalizeMedicineClassificationAndUnits(draftItem);
         medItem.img = getMedicineImageUrl(medItem);
         return medItem;
       })
@@ -591,14 +607,14 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                   {/* Strip price */}
                   <div>
                     <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                      عمود سعر الشريط
+                      عمود سعر الشريط <span className="text-[10px] font-normal text-gray-400">(للأقراص فقط)</span>
                     </label>
                     <select
                       value={columnMapping.stripPrice}
                       onChange={(e) => setColumnMapping({ ...columnMapping, stripPrice: e.target.value })}
                       className="w-full text-xs border border-gray-300 rounded-xl px-2.5 py-2 bg-white outline-none focus:border-emerald-500"
                     >
-                      <option value="">-- اختياري (نصف سعر العلبة افتراضياً) --</option>
+                      <option value="">-- اختياري (للأقراص فقط تلقائياً) --</option>
                       {headers.map((h) => (
                         <option key={h} value={h}>
                           {h}
@@ -663,23 +679,36 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                   <table className="w-full text-right text-xs">
                     <thead className="bg-gray-100 border-b border-gray-200 text-gray-600 font-bold">
                       <tr>
-                        <th className="p-2">اسم الدواء</th>
+                        <th className="p-2">اسم الصنف</th>
+                        <th className="p-2">التصنيف التلقائي</th>
                         <th className="p-2">السعر</th>
+                        <th className="p-2">الشريط</th>
                         <th className="p-2">الرصيد</th>
-                        <th className="p-2">المادة الفعالة</th>
                         <th className="p-2">الباركود</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
-                      {previewMedicines.map((m, i) => (
-                        <tr key={i} className="hover:bg-gray-50">
-                          <td className="p-2 font-bold text-gray-900">{m.name}</td>
-                          <td className="p-2 text-emerald-700 font-bold">{m.price} ج.م</td>
-                          <td className="p-2">{m.qty} علبة</td>
-                          <td className="p-2 text-gray-500 text-[11px]">{m.active || '—'}</td>
-                          <td className="p-2 font-mono text-[11px] text-gray-400">{m.barcode || '—'}</td>
-                        </tr>
-                      ))}
+                      {previewMedicines.map((m, i) => {
+                        const badge = getCategoryBadgeInfo(getMedicineCategory(m));
+                        const hasStrip = isMedicineDivisibleIntoStrips(m);
+                        return (
+                          <tr key={i} className="hover:bg-gray-50">
+                            <td className="p-2 font-bold text-gray-900">{m.name}</td>
+                            <td className="p-2">
+                              <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${badge.className}`}>
+                                <span>{badge.icon}</span>
+                                <span>{badge.label}</span>
+                              </span>
+                            </td>
+                            <td className="p-2 text-emerald-700 font-bold">{m.price} ج.م</td>
+                            <td className="p-2 text-[11px] font-bold text-teal-700">
+                              {hasStrip ? `${m.stripPrice || 0} ج.م` : <span className="text-gray-400 font-normal">بدون شريط</span>}
+                            </td>
+                            <td className="p-2">{m.qty} {m.unit1 || 'وحدة'}</td>
+                            <td className="p-2 font-mono text-[11px] text-gray-400">{m.barcode || '—'}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

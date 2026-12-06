@@ -1,9 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Medicine } from '../types';
 import { getMedicineImageUrl } from '../utils/medicineImage';
+import { isMedicineDivisibleIntoStrips, normalizeMedicineClassificationAndUnits } from '../services/api';
 import {
   getMedicineDepartment,
   getMedicineCategory,
+  inferDefaultUnit1,
   MEDICINE_CATEGORIES,
   COSMETICS_CATEGORIES,
   MENS_CATEGORIES
@@ -54,14 +56,17 @@ export const MedicineDetailEditModal: React.FC<MedicineDetailEditModalProps> = (
   const [conc, setConc] = useState(medicine.conc || '');
   const [code, setCode] = useState(medicine.code || '');
   const [barcode, setBarcode] = useState(medicine.barcode || '');
+  const initialDivisible = isMedicineDivisibleIntoStrips(medicine);
   const [price, setPrice] = useState<number>(medicine.price || 0);
   const [stripPrice, setStripPrice] = useState<number>(
-    medicine.price2 || medicine.stripPrice || (medicine.price > 0 ? Number((medicine.price / 2).toFixed(2)) : 0)
+    initialDivisible
+      ? (medicine.price2 || medicine.stripPrice || (medicine.price > 0 ? Number((medicine.price / 2).toFixed(2)) : 0))
+      : 0
   );
   const [qty1, setQty1] = useState<number>(medicine.qty1 ?? medicine.qty ?? 0);
-  const [unit1, setUnit1] = useState(medicine.unit1 || 'علبة');
-  const [qty2, setQty2] = useState<number>(medicine.qty2 || 0);
-  const [unit2, setUnit2] = useState(medicine.unit2 || 'شريط');
+  const [unit1, setUnit1] = useState(medicine.unit1 || inferDefaultUnit1(medicine));
+  const [qty2, setQty2] = useState<number>(initialDivisible ? (medicine.qty2 || 0) : 0);
+  const [unit2, setUnit2] = useState(initialDivisible ? (medicine.unit2 || 'شريط') : '');
   const [imgUrl, setImgUrl] = useState<string>(medicine.img || '');
   const [previewImg, setPreviewImg] = useState<string>(
     medicine.img || getMedicineImageUrl(medicine)
@@ -98,14 +103,17 @@ export const MedicineDetailEditModal: React.FC<MedicineDetailEditModalProps> = (
       setConc(medicine.conc || '');
       setCode(medicine.code || '');
       setBarcode(medicine.barcode || '');
+      const divisible = isMedicineDivisibleIntoStrips(medicine);
       setPrice(medicine.price || 0);
       setStripPrice(
-        medicine.price2 || medicine.stripPrice || (medicine.price > 0 ? Number((medicine.price / 2).toFixed(2)) : 0)
+        divisible
+          ? (medicine.price2 || medicine.stripPrice || (medicine.price > 0 ? Number((medicine.price / 2).toFixed(2)) : 0))
+          : 0
       );
       setQty1(medicine.qty1 ?? medicine.qty ?? 0);
-      setUnit1(medicine.unit1 || 'علبة');
-      setQty2(medicine.qty2 || 0);
-      setUnit2(medicine.unit2 || 'شريط');
+      setUnit1(medicine.unit1 || inferDefaultUnit1(medicine));
+      setQty2(divisible ? (medicine.qty2 || 0) : 0);
+      setUnit2(divisible ? (medicine.unit2 || 'شريط') : '');
       const dept = (medicine.department as 'medicines' | 'cosmetics' | 'mens') || getMedicineDepartment(medicine);
       setDepartment(dept);
       setCategory(medicine.category || getMedicineCategory(medicine));
@@ -114,6 +122,59 @@ export const MedicineDetailEditModal: React.FC<MedicineDetailEditModalProps> = (
       setPreviewImg(current || getMedicineImageUrl(medicine));
     }
   }, [medicine]);
+
+  const draftMedForChecks: Medicine = {
+    ...medicine,
+    name: name.trim() || nameAr.trim(),
+    nameAr: nameAr.trim() || name.trim(),
+    nameEn: nameEn.trim(),
+    active: active.trim(),
+    details: details.trim(),
+    dose: dose.trim(),
+    unit1: unit1.trim(),
+    unit2: unit2.trim(),
+    department,
+    category
+  };
+  const isDivisible = isMedicineDivisibleIntoStrips(draftMedForChecks);
+
+  const handleQuickFormSelect = (formVal: string) => {
+    setDose(formVal);
+    if (formVal === 'شامبو') {
+      setDepartment('cosmetics');
+      setCategory('hair_shampoo');
+      setUnit1('زجاجة');
+    } else if (formVal === 'زيت') {
+      setDepartment('cosmetics');
+      setCategory('oils_serum');
+      setUnit1('زجاجة');
+    } else if (formVal === 'كريم') {
+      setDepartment('cosmetics');
+      setCategory('creams_moisturizer');
+      setUnit1('عبوة');
+    } else if (formVal === 'غسول' || formVal === 'لوشن') {
+      setDepartment('cosmetics');
+      setCategory(formVal === 'لوشن' ? 'creams_moisturizer' : 'cleanser_face');
+      setUnit1('زجاجة');
+    } else if (formVal === 'سبراي') {
+      setDepartment('cosmetics');
+      setCategory('cosmetic_sprays');
+      setUnit1('عبوة');
+    } else if (formVal === 'شراب' || formVal === 'زجاجة') {
+      setDepartment('medicines');
+      setCategory('syrup');
+      setUnit1('زجاجة');
+    } else if (formVal === 'بخاخ' || formVal === 'نقط') {
+      setDepartment('medicines');
+      setCategory('drops_sprays');
+      setUnit1('عبوة');
+    } else if (formVal === 'أقراص' || formVal === 'كبسولات') {
+      setDepartment('medicines');
+      if (unit1 !== 'علبة') setUnit1('علبة');
+      if (!unit2 || unit2 === 'علبة') setUnit2('شريط');
+      if (stripPrice <= 0 && price > 0) setStripPrice(Number((price / 2).toFixed(2)));
+    }
+  };
 
   // Handle image upload from PC or camera with in-browser compression to keep it fast
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -167,7 +228,7 @@ export const MedicineDetailEditModal: React.FC<MedicineDetailEditModalProps> = (
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    const updated: Medicine = {
+    const rawUpdated: Medicine = {
       ...medicine,
       name: name.trim() || nameAr.trim(),
       nameAr: nameAr.trim() || name.trim(),
@@ -181,13 +242,14 @@ export const MedicineDetailEditModal: React.FC<MedicineDetailEditModalProps> = (
       barcode: barcode.trim(),
       price: Number(price),
       price1: Number(price),
-      price2: Number(stripPrice),
-      stripPrice: Number(stripPrice),
-      qty: Number(qty1),
+      price2: isDivisible ? Number(stripPrice) : 0,
+      stripPrice: isDivisible ? Number(stripPrice) : 0,
+      qty: isDivisible ? Number(qty1) + Number(qty2) : Number(qty1),
       qty1: Number(qty1),
-      unit1: unit1.trim() || 'علبة',
-      qty2: Number(qty2),
-      unit2: unit2.trim() || 'شريط',
+      unit1: unit1.trim() || inferDefaultUnit1(draftMedForChecks),
+      qty2: isDivisible ? Number(qty2) : 0,
+      stripStock: isDivisible ? Number(qty2) : 0,
+      unit2: isDivisible ? (unit2.trim() || 'شريط') : '',
       boxStock: Number(qty1),
       boxPrice: Number(price),
       department,
@@ -195,6 +257,7 @@ export const MedicineDetailEditModal: React.FC<MedicineDetailEditModalProps> = (
       img: imgUrl.trim() || getMedicineImageUrl({ name, nameAr, nameEn, active, dose })
     };
 
+    const updated = normalizeMedicineClassificationAndUnits(rawUpdated);
     onSave(updated);
     onClose();
   };
@@ -585,66 +648,70 @@ export const MedicineDetailEditModal: React.FC<MedicineDetailEditModalProps> = (
                 />
                 <datalist id="unit1-options-list">
                   <option value="علبة" />
-                  <option value="عبوة" />
-                  <option value="زيت" />
-                  <option value="شامبو" />
-                  <option value="كريم" />
                   <option value="زجاجة" />
+                  <option value="عبوة" />
                   <option value="أنبوبة" />
-                  <option value="شريط" />
+                  <option value="شامبو" />
+                  <option value="زيت" />
+                  <option value="كريم" />
                   <option value="قطعة" />
-                  <option value="كيس" />
-                </datalist>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                  سعر الشريط / القطعة (ج.م)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  value={stripPrice}
-                  onChange={(e) => setStripPrice(Number(e.target.value))}
-                  className="w-full text-xs border border-gray-300 rounded-xl p-2 bg-white outline-none font-bold text-emerald-700 text-center"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                  الكمية (المخزن 2 - أشرطة/قطع)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={qty2}
-                  onChange={(e) => setQty2(Number(e.target.value))}
-                  className="w-full text-xs border border-gray-300 rounded-xl p-2 bg-white outline-none font-bold text-center"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                  اسم الوحدة الصغرى
-                </label>
-                <input
-                  type="text"
-                  list="unit2-options-list"
-                  value={unit2}
-                  onChange={(e) => setUnit2(e.target.value)}
-                  placeholder="شريط / قطعة / قرص..."
-                  className="w-full text-xs border border-gray-300 rounded-xl p-2 bg-white outline-none text-center font-bold"
-                />
-                <datalist id="unit2-options-list">
-                  <option value="شريط" />
-                  <option value="قطعة" />
-                  <option value="قرص" />
                   <option value="كيس" />
                   <option value="أمبول" />
-                  <option value="عبوة" />
                 </datalist>
               </div>
+
+              {isDivisible ? (
+                <>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                      سعر الشريط (ج.م)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      value={stripPrice}
+                      onChange={(e) => setStripPrice(Number(e.target.value))}
+                      className="w-full text-xs border border-gray-300 rounded-xl p-2 bg-white outline-none font-bold text-emerald-700 text-center"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                      كمية الأشرطة المنفصلة
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={qty2}
+                      onChange={(e) => setQty2(Number(e.target.value))}
+                      className="w-full text-xs border border-gray-300 rounded-xl p-2 bg-white outline-none font-bold text-center"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                      اسم الوحدة الصغرى
+                    </label>
+                    <input
+                      type="text"
+                      list="unit2-options-list"
+                      value={unit2}
+                      onChange={(e) => setUnit2(e.target.value)}
+                      placeholder="شريط / قرص..."
+                      className="w-full text-xs border border-gray-300 rounded-xl p-2 bg-white outline-none text-center font-bold"
+                    />
+                    <datalist id="unit2-options-list">
+                      <option value="شريط" />
+                      <option value="قرص" />
+                    </datalist>
+                  </div>
+                </>
+              ) : (
+                <div className="col-span-2 sm:col-span-3 bg-blue-50/70 border border-blue-200 rounded-xl px-3 py-2 text-[11px] font-bold text-[#0755b8]">
+                  ℹ️ خيار «الشريط» متاح للأقراص والكبسولات فقط — هذا الصنف يُباع كـ ({unit1 || 'وحدة'}) بدون شريط.
+                </div>
+              )}
             </div>
           </div>
 
@@ -695,13 +762,16 @@ export const MedicineDetailEditModal: React.FC<MedicineDetailEditModalProps> = (
                 className="w-full text-xs border border-gray-200 rounded-xl p-2.5 bg-white outline-none focus:border-[#0755b8] font-bold text-[#0755b8]"
               />
               <datalist id="dose-options-list">
-                <option value="زيت" />
-                <option value="شامبو" />
-                <option value="كريم" />
-                <option value="عبوة" />
                 <option value="أقراص" />
                 <option value="كبسولات" />
+                <option value="زجاجة" />
                 <option value="شراب" />
+                <option value="شامبو" />
+                <option value="سبراي" />
+                <option value="بخاخ" />
+                <option value="زيت" />
+                <option value="كريم" />
+                <option value="عبوة" />
                 <option value="مرهم" />
                 <option value="لوشن" />
                 <option value="غسول" />
@@ -710,29 +780,29 @@ export const MedicineDetailEditModal: React.FC<MedicineDetailEditModalProps> = (
                 <option value="فوار" />
                 <option value="حقن / أمبول" />
                 <option value="أكياس" />
-                <option value="بخاخ" />
               </datalist>
 
               {/* Quick 1-click buttons for most requested forms */}
               <div className="flex items-center gap-1.5 flex-wrap mt-2">
                 <span className="text-[10px] font-bold text-gray-400">خيارات سريعة:</span>
                 {[
-                  { label: '🫒 زيت', val: 'زيت' },
-                  { label: '🧴 شامبو', val: 'شامبو' },
-                  { label: '🧴 كريم', val: 'كريم' },
-                  { label: '📦 عبوة', val: 'عبوة' },
                   { label: '💊 أقراص', val: 'أقراص' },
                   { label: '💊 كبسولات', val: 'كبسولات' },
+                  { label: '🍾 زجاجة', val: 'زجاجة' },
                   { label: '🥄 شراب', val: 'شراب' },
-                  { label: '🧴 مرهم', val: 'مرهم' },
+                  { label: '🧴 شامبو', val: 'شامبو' },
+                  { label: '💨 سبراي', val: 'سبراي' },
+                  { label: '🌬️ بخاخ', val: 'بخاخ' },
+                  { label: '🫒 زيت', val: 'زيت' },
+                  { label: '🧴 كريم', val: 'كريم' },
+                  { label: '🧼 غسول', val: 'غسول' },
                   { label: '💧 نقط', val: 'نقط' },
-                  { label: '✨ لوشن', val: 'لوشن' },
-                  { label: '🧼 غسول', val: 'غسول' }
+                  { label: '✨ لوشن', val: 'لوشن' }
                 ].map((item) => (
                   <button
                     key={item.val}
                     type="button"
-                    onClick={() => setDose(item.val)}
+                    onClick={() => handleQuickFormSelect(item.val)}
                     className={`text-[10px] font-bold px-2.5 py-1 rounded-lg border transition-all cursor-pointer ${
                       dose === item.val
                         ? 'bg-[#0755b8] text-white border-[#0755b8] shadow-xs scale-105'

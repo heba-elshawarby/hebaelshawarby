@@ -28,6 +28,7 @@ import {
 import { getMedicineImageUrl } from '../utils/medicineImage';
 import { smartMatchesMedicineQuery } from '../utils/medicalSearch';
 import { deduplicateMedicinesList } from '../utils/deduplication';
+import { getMedicineDepartment, getMedicineCategory, inferDefaultUnit1 } from '../utils/categories';
 
 import {
   collection,
@@ -110,21 +111,17 @@ export function mapRawMedicine(d: any): Medicine {
   const q2 = num(d?.qty2 ?? d?.qty_2 ?? d?.quantity2);
   const p = num(d?.price);
   const p1 = num(d?.price1) || p;
-  const p2 = num(d?.price2) || p;
-  const u1 = String(d?.unit1 || 'علبة').trim();
-  const u2 = String(d?.unit2 || 'شريط').trim();
-
-  const boxPrice = num(d?.box_price) || (u1 === 'علبة' ? p1 : 0);
-  const boxStock = num(d?.box_stock) || (u1 === 'علبة' ? q1 : 0);
-  const stripPrice = num(d?.strip_price) || (u1 === 'شريط' ? p1 : (u2 === 'شريط' ? p2 : 0));
-  const stripStock = num(d?.strip_stock) || (u1 === 'شريط' ? q1 : (u2 === 'شريط' ? q2 : 0));
+  const p2 = num(d?.price2);
+  const u1 = String(d?.unit1 || '').trim();
+  const u2 = String(d?.unit2 || '').trim();
 
   const name = pick(d, ['name', 'name_ar', 'commercial_name', 'drug_name', 'medicine_name', 'name_en']) || 'دواء';
   const nameAr = pick(d, ['name_ar', 'name']);
   const nameEn = pick(d, ['name_en', 'trade_name_en']);
   const active = pick(d, ['active', 'active_ingredient', 'scientific_name', 'generic_name']);
+  const dose = pick(d, ['dosage_form', 'form', 'dose_form']);
 
-  return {
+  const baseMed: Medicine = {
     raw: d,
     id: d?.id || d?.item_key || d?.code || d?.barcode || nameAr || nameEn || Math.random().toString(),
     name,
@@ -137,56 +134,161 @@ export function mapRawMedicine(d: any): Medicine {
     qty: q1 + q2 > 0 ? q1 + q2 : num(d?.qty || d?.stock || 0),
     qty1: q1,
     qty2: q2,
-    unit1: u1,
+    unit1: u1 || 'علبة',
     unit2: u2,
-    boxPrice,
-    boxStock,
-    stripPrice,
-    stripStock,
-    img: pick(d, ['image_data_url', 'image_url', 'image', 'photo_url', 'photo', 'img']) || getMedicineImageUrl({ name, nameAr, nameEn, active, dose: pick(d, ['dosage_form', 'form', 'dose_form']) }),
+    boxPrice: num(d?.box_price) || p1,
+    boxStock: num(d?.box_stock) || q1,
+    stripPrice: num(d?.strip_price) || (u1 === 'شريط' ? p1 : (u2 === 'شريط' ? p2 : 0)),
+    stripStock: num(d?.strip_stock) || (u1 === 'شريط' ? q1 : (u2 === 'شريط' ? q2 : 0)),
+    img: pick(d, ['image_data_url', 'image_url', 'image', 'photo_url', 'photo', 'img']) || getMedicineImageUrl({ name, nameAr, nameEn, active, dose }),
     details: pick(d, ['indications', 'uses', 'description', 'details', 'notes', 'instructions']),
     manufacturer: pick(d, ['company', 'manufacturer', 'manufacturer_name']),
     conc: pick(d, ['concentration', 'strength']),
-    dose: pick(d, ['dosage_form', 'form', 'dose_form']),
+    dose,
     group: d?.group || '',
     origin: d?.origin || '',
     otc: pick(d, ['otc', 'is_otc', 'category']),
     code: pick(d, ['code', 'item_code']),
     barcode: pick(d, ['barcode', 'international_barcode'])
   };
+
+  return normalizeMedicineClassificationAndUnits(baseMed);
 }
 
 export function isMedicineDivisibleIntoStrips(m: Medicine): boolean {
-  // If explicitly has unit2 === 'شريط' or stripStock > 0 or stripPrice > 0
-  if (m.unit2 === 'شريط' || (m.stripStock ?? 0) > 0 || (m.stripPrice ?? 0) > 0) return true;
+  // 1. Cosmetics department items (shampoos, oils, serums, creams, cleansers, body sprays) are NEVER sold by strip
+  if (getMedicineDepartment(m) === 'cosmetics') {
+    return false;
+  }
 
-  // Non-divisible dosage forms / items (syrups, drops, creams, ointments, sprays, lotions)
-  const nonDivisibleKeywords = [
-    'شراب', 'syrup', 'suspension', 'قطرة', 'drops', 'eye drops', 'ear drops',
-    'مرهم', 'ointment', 'كريم', 'cream', 'gel', 'جل', 'شامبو', 'shampoo',
-    'غسول', 'lotion', 'mouthwash', 'مضمضة', 'بخاخ', 'spray', 'inhaler',
-    'محلول', 'solution', 'زيت', 'oil', 'بودرة', 'powder'
+  const rawText = `${m.name || ''} ${m.nameAr || ''} ${m.nameEn || ''} ${m.dose || ''} ${m.details || ''} ${m.unit1 || ''} ${m.group || ''}`;
+  const nText = norm(rawText);
+  const u1 = norm(m.unit1 || '');
+
+  // 2. If primary unit explicitly describes a bottle, tube, shampoo, spray, sachet, ampoule, etc.
+  const nonBoxUnits = [
+    'زجاجه', 'عبوه', 'انبوبه', 'شامبو', 'زيت', 'كريم', 'مرهم', 'جل', 'لوشن',
+    'غسول', 'سيروم', 'سبراي', 'بخاخ', 'قطره', 'قطاره', 'امبول', 'حقنه', 'فيال',
+    'كيس', 'لبوس', 'قطعه'
   ];
+  if (u1 && nonBoxUnits.some((u) => u1.includes(u))) {
+    return false;
+  }
 
-  const text = `${m.name} ${m.dose || ''} ${m.details || ''} ${m.unit1 || ''}`.toLowerCase();
-  for (const kw of nonDivisibleKeywords) {
-    if (text.includes(kw)) {
+  // 3. Strictly exclude any non-tablet / non-capsule dosage forms (bottles, syrups, shampoos, sprays, creams, etc.)
+  const nonDivisibleArabic = [
+    'زجاجه', 'شراب', 'معلق', 'محلول', 'مضمضه', 'غرغره', 'اليكسير',
+    'قطره', 'نقط', 'بخاخ', 'سبراي', 'استنشاق', 'رذاذ', 'ميست',
+    'شامبو', 'بلسم', 'حمام كريم', 'حمام زيت',
+    'كريم', 'مرهم', 'جل', 'لوشن', 'غسول', 'سيروم', 'زيت', 'صابون', 'صابونه',
+    'معجون', 'مزيل عرق', 'ديودرنت', 'رول اون', 'صن بلوك', 'واقي شمس', 'فازلين',
+    'بودره', 'سكراب', 'تونر', 'ميسيلار', 'ماسك', 'معطر', 'برفان', 'كولونيا',
+    'فوار', 'كيس', 'اكياس',
+    'امبول', 'حقن', 'حقنه', 'فيال', 'فيايل', 'سرنجه', 'قلم انسولين',
+    'لبوس', 'تحاميل', 'تحميله', 'قمع',
+    'واقي ذكري', 'وافي ذكري', 'كوندوم', 'ديوركس', 'مزلق',
+    'حفاض', 'بامبرز', 'حليب', 'لبن اطفال', 'سيريلاك', 'مناديل',
+    'لاصقه', 'لصقه', 'شاش', 'قطن', 'رباط', 'كمامه', 'جوانتي', 'ترمومتر', 'جهاز', 'شرائط'
+  ];
+  for (const kw of nonDivisibleArabic) {
+    if (nText.includes(kw)) {
       return false;
     }
   }
 
-  // Divisible forms (tablets, capsules, effervescent, sachets, ampoules)
-  const divisibleKeywords = [
-    'قرص', 'أقراص', 'tablet', 'tab', 'كبسول', 'كبسولات', 'capsule', 'cap',
-    'شريط', 'strip', 'فوار', 'effervescent', 'كيس', 'أكياس', 'sachet',
-    'أمبول', 'ampoule', 'تحاميل', 'لبوس', 'suppository'
-  ];
-  for (const kw of divisibleKeywords) {
-    if (text.includes(kw)) return true;
+  const lowerRaw = rawText.toLowerCase();
+  if (
+    /\b(bottle|syrup|suspension|solution|elixir|mouthwash|gargle|drops|spray|inhaler|mist|shampoo|conditioner|cream|ointment|gel|lotion|cleanser|serum|oil|soap|toothpaste|deodorant|sunscreen|sunblock|vaseline|powder|scrub|toner|micellar|perfume|effervescent|sachet|sachets|amp|ampoule|ampoules|vial|inj|injection|syringe|suppository|suppositories|ovule|condom|durex|diaper|wipes|patch|ml|liter)\b/i.test(lowerRaw) ||
+    /\d+\s*(ml|مل|مللي|لتر)\b/i.test(rawText)
+  ) {
+    return false;
   }
 
-  // Default: if unit1 is 'علبة' or unspecified, standard Egyptian medicine box contains strips
-  return m.unit1 === 'علبة' || !m.unit1;
+  // 4. ONLY allow strips for items explicitly identified as tablets or capsules
+  const isTabletOrCapsule =
+    nText.includes('قرص') ||
+    nText.includes('اقراص') ||
+    nText.includes('كبسول') ||
+    nText.includes('بلستر') ||
+    nText.includes('استحلاب') ||
+    nText.includes('مضغ') ||
+    /\b(tablet|tablets|tab|tabs|capsule|capsules|cap|caps|caplet|caplets|softgel|softgels|fct|f\.c\.t|lozenge|lozenges|chewable|blister)\b/i.test(lowerRaw) ||
+    /(^|\s)\d+\s*ق(\s|$)/.test(nText) ||
+    /\d+ق(\s|$)/.test(nText) ||
+    /\d+\s*كبس/.test(nText);
+
+  if (!isTabletOrCapsule) {
+    return false;
+  }
+
+  // 5. Respect single-pack tablet boxes that explicitly have no strip breakdown (e.g., 1-strip 3-cap pack)
+  const boxP = m.boxPrice || m.price1 || m.price || 0;
+  const p2 = m.price2 || 0;
+  if (m.unit2 === '' && (m.stripStock ?? 0) === 0 && (m.stripPrice ?? 0) === 0 && (m.qty2 ?? 0) === 0 && (p2 === 0 || (boxP > 0 && p2 >= boxP))) {
+    return false;
+  }
+
+  return true;
+}
+
+export function normalizeMedicineClassificationAndUnits(m: Medicine): Medicine {
+  const cleanStr = (v: unknown) => (typeof v === 'string' ? v.trim() : v != null ? String(v).trim() : '');
+  const cleanNum = (v: unknown) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  };
+
+  const dept = getMedicineDepartment(m);
+  const cat = getMedicineCategory({ ...m, department: dept });
+  const medWithDept: Medicine = { ...m, department: dept, category: cat };
+  const divisible = isMedicineDivisibleIntoStrips(medWithDept);
+
+  const p1 = cleanNum(m.price1) || cleanNum(m.price);
+  const boxP = cleanNum(m.boxPrice) || p1;
+  const q1Raw = cleanNum(m.qty1);
+  const qTotalRaw = cleanNum(m.qty);
+
+  if (!divisible) {
+    const unit1Fixed = inferDefaultUnit1(medWithDept);
+    const stock1 = q1Raw > 0 ? q1Raw : qTotalRaw;
+    return {
+      ...medWithDept,
+      unit1: unit1Fixed,
+      unit2: '',
+      price: p1 || boxP,
+      price1: p1 || boxP,
+      boxPrice: boxP || p1,
+      price2: 0,
+      stripPrice: 0,
+      qty1: stock1,
+      boxStock: stock1,
+      qty2: 0,
+      stripStock: 0,
+      qty: stock1
+    };
+  }
+
+  const u1 = cleanStr(m.unit1) || 'علبة';
+  const rawU2 = cleanStr(m.unit2);
+  const u2 = rawU2 && rawU2 !== 'علبة' && rawU2 !== 'علبه' ? rawU2 : (m.unit2 === '' ? '' : 'شريط');
+  const q2 = cleanNum(m.qty2 || m.stripStock);
+  const p2 = cleanNum(m.price2 || m.stripPrice);
+
+  return {
+    ...medWithDept,
+    unit1: u1,
+    unit2: u2,
+    price: p1 || boxP,
+    price1: p1 || boxP,
+    boxPrice: boxP || p1,
+    price2: p2,
+    stripPrice: cleanNum(m.stripPrice) || p2,
+    qty1: q1Raw,
+    boxStock: cleanNum(m.boxStock) || q1Raw,
+    qty2: q2,
+    stripStock: cleanNum(m.stripStock) || q2,
+    qty: q1Raw + q2 > 0 ? q1Raw + q2 : qTotalRaw
+  };
 }
 
 export function getUnitOptions(m: Medicine): UnitOption[] {
@@ -336,7 +438,7 @@ export function sanitizeMedicineForStorage(m: Medicine): Medicine {
     imgStr = getMedicineImageUrl(m);
   }
 
-  return {
+  const normalized = normalizeMedicineClassificationAndUnits({
     id: m.id != null ? String(m.id) : `med_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     name: cleanStr(m.name) || 'دواء',
     nameAr: cleanStr(m.nameAr),
@@ -349,7 +451,7 @@ export function sanitizeMedicineForStorage(m: Medicine): Medicine {
     qty1: cleanNum(m.qty1),
     qty2: cleanNum(m.qty2),
     unit1: cleanStr(m.unit1) || 'علبة',
-    unit2: cleanStr(m.unit2) || 'شريط',
+    unit2: cleanStr(m.unit2),
     boxPrice: cleanNum(m.boxPrice ?? m.price1 ?? m.price),
     boxStock: cleanNum(m.boxStock ?? m.qty1),
     stripPrice: cleanNum(m.stripPrice ?? m.price2),
@@ -366,7 +468,9 @@ export function sanitizeMedicineForStorage(m: Medicine): Medicine {
     department: cleanStr(m.department),
     code: cleanStr(m.code),
     barcode: cleanStr(m.barcode)
-  };
+  });
+
+  return normalized;
 }
 
 function openInventoryDb(): Promise<IDBDatabase | null> {
@@ -622,10 +726,11 @@ async function fetchInventoryFromFirestoreChunks(): Promise<Medicine[] | null> {
     const data = docSnap.data() as { index?: number; items?: Medicine[] };
     if (Array.isArray(data.items)) {
       for (const m of data.items) {
-        allMeds.push({
+        const normalized = normalizeMedicineClassificationAndUnits({
           ...m,
           img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
         });
+        allMeds.push(normalized);
       }
     }
   });
@@ -761,10 +866,12 @@ export async function fetchInventory(): Promise<{ medicines: Medicine[]; source:
     if (idbMeds && idbMeds.length > 0) {
       localCustomized = idbMeds
         .filter((m) => !deletedIds.has(String(m.id)))
-        .map((m) => ({
-          ...m,
-          img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
-        }));
+        .map((m) =>
+          normalizeMedicineClassificationAndUnits({
+            ...m,
+            img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
+          })
+        );
     }
   } catch (e) {}
 
@@ -776,10 +883,12 @@ export async function fetchInventory(): Promise<{ medicines: Medicine[]; source:
         if (Array.isArray(parsed)) {
           localCustomized = parsed
             .filter((m) => !deletedIds.has(String(m.id)))
-            .map((m) => ({
-              ...m,
-              img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
-            }));
+            .map((m) =>
+              normalizeMedicineClassificationAndUnits({
+                ...m,
+                img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
+              })
+            );
         }
       }
     } catch (e) {}
@@ -868,20 +977,24 @@ export async function fetchInventory(): Promise<{ medicines: Medicine[]; source:
   }
 
   if (localCustomized && localCustomized.length > 0) {
-    const cleanLocal = localCustomized.map((m) => ({
-      ...m,
-      img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
-    }));
+    const cleanLocal = localCustomized.map((m) =>
+      normalizeMedicineClassificationAndUnits({
+        ...m,
+        img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
+      })
+    );
     cacheInventoryLocally(cleanLocal);
     return { medicines: cleanLocal, source: 'local' };
   }
 
   const cleanInitial = INITIAL_MEDICINES
     .filter((m) => !deletedIds.has(String(m.id)))
-    .map((m) => ({
-      ...m,
-      img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
-    }));
+    .map((m) =>
+      normalizeMedicineClassificationAndUnits({
+        ...m,
+        img: m.img && m.img.trim().length > 5 ? m.img : getMedicineImageUrl(m)
+      })
+    );
 
   const { cleanedMedicines: finalInitial, deletedIds: initDeletedIds } = deduplicateMedicinesList(cleanInitial);
   if (initDeletedIds.length > 0) {
@@ -1716,7 +1829,13 @@ export function matchPrescriptionWithInventory(
       frequency: item.frequency,
       matchedMedicine: matched,
       isAvailable: available,
-      selectedUnit: matched ? (matched.boxStock && matched.boxStock > 0 ? 'box' : 'strip') : undefined
+      selectedUnit: matched
+        ? matched.boxStock && matched.boxStock > 0
+          ? 'box'
+          : isMedicineDivisibleIntoStrips(matched)
+          ? 'strip'
+          : 'box'
+        : undefined
     };
   });
 }

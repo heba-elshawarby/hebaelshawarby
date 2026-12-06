@@ -1,6 +1,6 @@
 import React from 'react';
 import { Medicine } from '../types';
-import { getUnitOptions, stockDescription } from '../services/api';
+import { getUnitOptions, stockDescription, isMedicineDivisibleIntoStrips } from '../services/api';
 import {
   Camera,
   Edit3,
@@ -48,8 +48,7 @@ export const AdminMedicineCard: React.FC<AdminMedicineCardProps> = ({
   const stockText = stockDescription(medicine);
   const totalStock = (medicine.qty1 || 0) + (medicine.qty2 || 0) || medicine.qty || 0;
   const hasStock = totalStock > 0;
-  const hasBothBoxAndStrip =
-    options.some((o) => o.label === 'علبة') && options.some((o) => o.label === 'شريط');
+  const isDivisible = isMedicineDivisibleIntoStrips(medicine);
   const categoryId = getMedicineCategory(medicine);
   const badgeInfo = getCategoryBadgeInfo(categoryId);
   const department = getMedicineDepartment(medicine);
@@ -299,30 +298,30 @@ export const AdminMedicineCard: React.FC<AdminMedicineCardProps> = ({
           </span>
         </div>
 
-        {/* Unit & Stock Cards (Box & Strip) with Quick +/- buttons */}
+        {/* Unit & Stock Cards (Box & Strip for tablets only; single unit card otherwise) */}
         <div className="space-y-1.5">
-          <div className="grid grid-cols-2 gap-2">
-            {/* Box Price & Stock */}
+          <div className={`grid gap-2 ${isDivisible ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {/* Primary Unit Price & Stock */}
             <div className="p-2 rounded-xl bg-blue-50/70 border border-blue-200 text-center flex flex-col justify-between">
               <div className="text-[10px] font-bold text-[#0755b8]">
-                📦 {medicine.unit1 || 'علبة'}
+                {department === 'cosmetics' ? '🧴' : '📦'} {medicine.unit1 || 'علبة'}
               </div>
               <div className="text-xs font-black text-[#0755b8] my-0.5">
                 {(medicine.price || 0).toFixed(2)} ج.م
               </div>
-              <div className="flex items-center justify-between bg-white rounded-lg px-1 py-0.5 border border-blue-100 text-[11px] font-bold">
+              <div className="flex items-center justify-between bg-white rounded-lg px-2 py-0.5 border border-blue-100 text-[11px] font-bold">
                 {!isReadOnly && onQuickStockChange && (
                   <button
                     type="button"
                     onClick={() => onQuickStockChange(medicine, -1, 0)}
                     disabled={(medicine.qty1 || 0) <= 0}
                     className="w-5 h-5 rounded bg-gray-100 hover:bg-rose-100 hover:text-rose-700 flex items-center justify-center text-xs font-bold disabled:opacity-30 cursor-pointer"
-                    title="إنقاص علبة واحدة"
+                    title="إنقاص وحدة واحدة"
                   >
                     <Minus className="w-3 h-3" />
                   </button>
                 )}
-                <span className="text-gray-800 font-black">
+                <span className="text-gray-800 font-black mx-auto">
                   {medicine.qty1 ?? medicine.qty ?? 0}
                 </span>
                 {!isReadOnly && onQuickStockChange && (
@@ -330,7 +329,7 @@ export const AdminMedicineCard: React.FC<AdminMedicineCardProps> = ({
                     type="button"
                     onClick={() => onQuickStockChange(medicine, 1, 0)}
                     className="w-5 h-5 rounded bg-gray-100 hover:bg-emerald-100 hover:text-emerald-700 flex items-center justify-center text-xs font-bold cursor-pointer"
-                    title="زيادة علبة واحدة"
+                    title="زيادة وحدة واحدة"
                   >
                     <Plus className="w-3 h-3" />
                   </button>
@@ -338,41 +337,43 @@ export const AdminMedicineCard: React.FC<AdminMedicineCardProps> = ({
               </div>
             </div>
 
-            {/* Strip Price & Stock */}
-            <div className="p-2 rounded-xl bg-teal-50/70 border border-teal-200 text-center flex flex-col justify-between">
-              <div className="text-[10px] font-bold text-[#0f766e]">
-                💊 {medicine.unit2 || 'شريط'}
+            {/* Strip Price & Stock (ONLY for Tablets & Capsules) */}
+            {isDivisible && (
+              <div className="p-2 rounded-xl bg-teal-50/70 border border-teal-200 text-center flex flex-col justify-between">
+                <div className="text-[10px] font-bold text-[#0f766e]">
+                  💊 {medicine.unit2 && medicine.unit2 !== 'علبة' ? medicine.unit2 : 'شريط'}
+                </div>
+                <div className="text-xs font-black text-[#0f766e] my-0.5">
+                  {(medicine.price2 || medicine.stripPrice || (medicine.price ? Number((medicine.price / 2).toFixed(2)) : 0)).toFixed(2)} ج.م
+                </div>
+                <div className="flex items-center justify-between bg-white rounded-lg px-1 py-0.5 border border-teal-100 text-[11px] font-bold">
+                  {!isReadOnly && onQuickStockChange && (
+                    <button
+                      type="button"
+                      onClick={() => onQuickStockChange(medicine, 0, -1)}
+                      disabled={(medicine.qty2 || 0) <= 0}
+                      className="w-5 h-5 rounded bg-gray-100 hover:bg-rose-100 hover:text-rose-700 flex items-center justify-center text-xs font-bold disabled:opacity-30 cursor-pointer"
+                      title="إنقاص شريط واحد"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+                  )}
+                  <span className="text-gray-800 font-black">
+                    {medicine.qty2 || 0}
+                  </span>
+                  {!isReadOnly && onQuickStockChange && (
+                    <button
+                      type="button"
+                      onClick={() => onQuickStockChange(medicine, 0, 1)}
+                      className="w-5 h-5 rounded bg-gray-100 hover:bg-emerald-100 hover:text-emerald-700 flex items-center justify-center text-xs font-bold cursor-pointer"
+                      title="زيادة شريط واحد"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="text-xs font-black text-[#0f766e] my-0.5">
-                {(medicine.price2 || medicine.stripPrice || (medicine.price ? Number((medicine.price / 2).toFixed(2)) : 0)).toFixed(2)} ج.م
-              </div>
-              <div className="flex items-center justify-between bg-white rounded-lg px-1 py-0.5 border border-teal-100 text-[11px] font-bold">
-                {!isReadOnly && onQuickStockChange && (
-                  <button
-                    type="button"
-                    onClick={() => onQuickStockChange(medicine, 0, -1)}
-                    disabled={(medicine.qty2 || 0) <= 0}
-                    className="w-5 h-5 rounded bg-gray-100 hover:bg-rose-100 hover:text-rose-700 flex items-center justify-center text-xs font-bold disabled:opacity-30 cursor-pointer"
-                    title="إنقاص شريط واحد"
-                  >
-                    <Minus className="w-3 h-3" />
-                  </button>
-                )}
-                <span className="text-gray-800 font-black">
-                  {medicine.qty2 || 0}
-                </span>
-                {!isReadOnly && onQuickStockChange && (
-                  <button
-                    type="button"
-                    onClick={() => onQuickStockChange(medicine, 0, 1)}
-                    className="w-5 h-5 rounded bg-gray-100 hover:bg-emerald-100 hover:text-emerald-700 flex items-center justify-center text-xs font-bold cursor-pointer"
-                    title="زيادة شريط واحد"
-                  >
-                    <Plus className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Action buttons (Edit details & Delete) */}

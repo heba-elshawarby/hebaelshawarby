@@ -10,7 +10,9 @@ import {
   clearDeletedMedicineIds,
   fillActiveIngredientsBatch,
   forceReloadRemoteInventory,
-  batchAssignMedicineImages
+  batchAssignMedicineImages,
+  isMedicineDivisibleIntoStrips,
+  normalizeMedicineClassificationAndUnits
 } from '../services/api';
 import { INITIAL_MEDICINES } from '../constants/sampleData';
 import { ExcelImportModal } from './ExcelImportModal';
@@ -26,6 +28,7 @@ import {
   getMedicineDepartment,
   getMedicineCategory,
   getCategoryBadgeInfo,
+  inferDefaultUnit1,
   MEDICINE_CATEGORIES,
   COSMETICS_CATEGORIES,
   MENS_CATEGORIES
@@ -201,13 +204,10 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     const changes = editedRows[key];
     if (!changes) return;
 
-    let savedMed: Medicine | null = null;
     const updated = medicines.map((item) => {
       if (String(item.id) === key) {
         const merged = { ...item, ...changes };
-        merged.qty = (merged.qty1 || 0) + (merged.qty2 || 0);
-        savedMed = merged;
-        return merged;
+        return normalizeMedicineClassificationAndUnits(merged);
       }
       return item;
     });
@@ -277,6 +277,60 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     setTimeout(() => setStatusMessage(''), 4500);
   };
 
+  const newMedDraft: Medicine = {
+    id: 'new-draft',
+    name: newNameAr.trim(),
+    nameAr: newNameAr.trim(),
+    nameEn: newNameEn.trim(),
+    active: newActive.trim(),
+    details: newDetails.trim(),
+    dose: newDose.trim(),
+    unit1: newUnit1,
+    unit2: newUnit2,
+    price: typeof newPrice === 'number' ? newPrice : 0,
+    price1: typeof newPrice === 'number' ? newPrice : 0,
+    price2: 0,
+    qty: newQty1,
+    qty1: newQty1,
+    qty2: newQty2,
+    department: newCategory === 'all_meds' ? undefined : newDepartment,
+    category: newCategory === 'all_meds' ? undefined : newCategory
+  };
+  const isNewProductDivisible = isMedicineDivisibleIntoStrips(newMedDraft);
+
+  const handleQuickNewDose = (formVal: string) => {
+    setNewDose(formVal);
+    if (formVal === 'شامبو') {
+      setNewDepartment('cosmetics');
+      setNewCategory('hair_shampoo');
+      setNewUnit1('زجاجة');
+    } else if (formVal === 'زيت') {
+      setNewDepartment('cosmetics');
+      setNewCategory('oils_serum');
+      setNewUnit1('زجاجة');
+    } else if (formVal === 'كريم') {
+      setNewDepartment('cosmetics');
+      setNewCategory('creams_moisturizer');
+      setNewUnit1('عبوة');
+    } else if (formVal === 'سبراي') {
+      setNewDepartment('cosmetics');
+      setNewCategory('cosmetic_sprays');
+      setNewUnit1('عبوة');
+    } else if (formVal === 'شراب' || formVal === 'زجاجة') {
+      setNewDepartment('medicines');
+      setNewCategory('syrup');
+      setNewUnit1('زجاجة');
+    } else if (formVal === 'بخاخ') {
+      setNewDepartment('medicines');
+      setNewCategory('drops_sprays');
+      setNewUnit1('عبوة');
+    } else if (formVal === 'أقراص' || formVal === 'كبسولات') {
+      setNewDepartment('medicines');
+      setNewUnit1('علبة');
+      setNewUnit2('شريط');
+    }
+  };
+
   const handleAddNewProduct = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newNameAr.trim()) {
@@ -285,13 +339,19 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     }
 
     const p = typeof newPrice === 'number' ? newPrice : 0;
-    const pStrip = typeof newStripPrice === 'number' && newStripPrice > 0 ? newStripPrice : (p > 0 ? Number((p / 2).toFixed(2)) : 0);
-    // Guarantee that stock is greater than 0 so the medicine is considered available in the customer storefront!
-    const initialQty1 = typeof newQty1 === 'number' && newQty1 > 0 ? newQty1 : (newQty2 > 0 ? 0 : 5);
-    const initialQty2 = typeof newQty2 === 'number' && newQty2 > 0 ? newQty2 : initialQty1 * 2;
+    const initialQty1 = typeof newQty1 === 'number' && newQty1 > 0 ? newQty1 : (isNewProductDivisible && newQty2 > 0 ? 0 : 5);
+    const pStrip = isNewProductDivisible
+      ? (typeof newStripPrice === 'number' && newStripPrice > 0 ? newStripPrice : (p > 0 ? Number((p / 2).toFixed(2)) : 0))
+      : 0;
+    const initialQty2 = isNewProductDivisible
+      ? (typeof newQty2 === 'number' && newQty2 > 0 ? newQty2 : 0)
+      : 0;
     const totalQty = initialQty1 + initialQty2;
 
-    const newMed: Medicine = {
+    const resolvedDept = newCategory === 'all_meds' ? getMedicineDepartment(newMedDraft) : newDepartment;
+    const resolvedCat = newCategory === 'all_meds' ? getMedicineCategory({ ...newMedDraft, department: resolvedDept }) : newCategory;
+
+    const rawNewMed: Medicine = {
       id: 'med-' + Date.now(),
       name: newNameAr.trim(),
       nameAr: newNameAr.trim(),
@@ -307,17 +367,18 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       qty: totalQty,
       qty1: initialQty1,
       qty2: initialQty2,
-      unit1: newUnit1 || 'علبة',
-      unit2: newUnit2 || 'شريط',
+      unit1: newUnit1 || inferDefaultUnit1(newMedDraft),
+      unit2: isNewProductDivisible ? (newUnit2 || 'شريط') : '',
       details: newDetails.trim(),
       dose: newDose.trim(),
       code: newCode.trim(),
       barcode: newBarcode.trim(),
-      department: newDepartment,
-      category: newCategory,
+      department: resolvedDept,
+      category: resolvedCat,
       img: newImageUrl.trim() || getMedicineImageUrl({ name: newNameAr.trim(), nameEn: newNameEn.trim(), active: newActive.trim(), dose: newDose.trim() })
     };
 
+    const newMed = normalizeMedicineClassificationAndUnits(rawNewMed);
     const updated = [newMed, ...medicines];
     onUpdateMedicines(updated);
     saveInventoryToCloud(updated).catch(() => {
@@ -494,9 +555,10 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     shortages.forEach((m, idx) => {
       const q1 = m.qty1 || 0;
       const u1 = m.unit1 || 'علبة';
-      const q2 = m.qty2 || 0;
+      const hasStrip = isMedicineDivisibleIntoStrips(m);
+      const q2 = hasStrip ? (m.qty2 || 0) : 0;
       const u2 = m.unit2 || 'شريط';
-      text += `${idx + 1}. *${m.name}* (المتبقي: ${q1} ${u1}${q2 > 0 ? ` + ${q2} ${u2}` : ''})\n`;
+      text += `${idx + 1}. *${m.name}* (المتبقي: ${q1} ${u1}${hasStrip && q2 > 0 ? ` + ${q2} ${u2}` : ''})\n`;
     });
 
     const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
@@ -1153,7 +1215,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1">سعر العلبة (ج.م)</label>
+              <label className="block text-xs font-bold text-gray-700 mb-1">سعر العلبة / العبوة (ج.م)</label>
               <input
                 type="number"
                 step="0.01"
@@ -1162,7 +1224,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 onChange={(e) => {
                   const val = e.target.value === '' ? '' : Number(e.target.value);
                   setNewPrice(val);
-                  if (typeof val === 'number' && val > 0 && newStripPrice === '') {
+                  if (isNewProductDivisible && typeof val === 'number' && val > 0 && newStripPrice === '') {
                     setNewStripPrice(Number((val / 2).toFixed(2)));
                   }
                 }}
@@ -1170,23 +1232,29 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 className="w-full border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-[#1f9d72]"
               />
             </div>
-            <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1">
-                سعر الشريط (ج.م) <span className="text-[10px] text-gray-400 font-normal">(نصف العلبة افتراضياً)</span>
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min={0}
-                value={newStripPrice}
-                onChange={(e) => setNewStripPrice(e.target.value === '' ? '' : Number(e.target.value))}
-                placeholder={typeof newPrice === 'number' && newPrice > 0 ? (newPrice / 2).toFixed(2) : "0.00"}
-                className="w-full border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-[#1f9d72]"
-              />
-            </div>
+            {isNewProductDivisible ? (
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  سعر الشريط (ج.م) <span className="text-[10px] text-gray-400 font-normal">(للأقراص فقط)</span>
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  value={newStripPrice}
+                  onChange={(e) => setNewStripPrice(e.target.value === '' ? '' : Number(e.target.value))}
+                  placeholder={typeof newPrice === 'number' && newPrice > 0 ? (newPrice / 2).toFixed(2) : "0.00"}
+                  className="w-full border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-[#1f9d72]"
+                />
+              </div>
+            ) : (
+              <div className="flex items-center bg-blue-50/70 border border-blue-200 rounded-xl px-3 py-2 text-[11px] font-bold text-[#0755b8]">
+                ℹ️ الشريط متاح للأقراص والكبسولات فقط (بدون شريط للزجاجات والشامبو والسبراي).
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">كمية العلب (وحدة 1)</label>
+                <label className="block text-xs font-bold text-gray-700 mb-1">الكمية (وحدة 1)</label>
                 <input
                   type="number"
                   min={0}
@@ -1203,50 +1271,48 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                   className="w-full border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-[#1f9d72] bg-white"
                 >
                   <option>علبة</option>
+                  <option>زجاجة</option>
                   <option>عبوة</option>
+                  <option>شامبو</option>
+                  <option>سبراي</option>
+                  <option>بخاخ</option>
                   <option>كريم</option>
                   <option>زيت</option>
-                  <option>شامبو</option>
-                  <option>زجاجة</option>
                   <option>أمبول</option>
                   <option>أنبوبة</option>
-                  <option>شريط</option>
                   <option>كيس</option>
                   <option>قرص</option>
                 </select>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  كمية الأشرطة المنفصلة <span className="text-[10px] text-gray-400 font-normal">(اختياري)</span>
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={newQty2}
-                  onChange={(e) => setNewQty2(Number(e.target.value))}
-                  placeholder="0"
-                  className="w-full border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-[#1f9d72]"
-                />
+            {isNewProductDivisible && (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    كمية الأشرطة المنفصلة <span className="text-[10px] text-gray-400 font-normal">(اختياري)</span>
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={newQty2}
+                    onChange={(e) => setNewQty2(Number(e.target.value))}
+                    placeholder="0"
+                    className="w-full border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-[#1f9d72]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">الوحدة 2</label>
+                  <select
+                    value={newUnit2}
+                    onChange={(e) => setNewUnit2(e.target.value)}
+                    className="w-full border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-[#1f9d72] bg-white"
+                  >
+                    <option>شريط</option>
+                    <option>قرص</option>
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">الوحدة 2</label>
-                <select
-                  value={newUnit2}
-                  onChange={(e) => setNewUnit2(e.target.value)}
-                  className="w-full border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-[#1f9d72] bg-white"
-                >
-                  <option>شريط</option>
-                  <option>عبوة</option>
-                  <option>قطعة</option>
-                  <option>قرص</option>
-                  <option>كيس</option>
-                  <option>أمبول</option>
-                  <option>علبة</option>
-                </select>
-              </div>
-            </div>
+            )}
 
             {/* Dosage Form / Description Field */}
             <div className="sm:col-span-2 lg:col-span-4 bg-gray-50/80 p-3 rounded-2xl border border-gray-200">
@@ -1258,28 +1324,31 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 list="new-dose-options"
                 value={newDose}
                 onChange={(e) => setNewDose(e.target.value)}
-                placeholder="اختر أو اكتب: زيت، شامبو، كريم، عبوة، أقراص، شراب..."
+                placeholder="اختر أو اكتب: أقراص، كبسولات، زجاجة، شراب، شامبو، سبراي، بخاخ، زيت، كريم..."
                 className="w-full border border-gray-200 rounded-xl p-2 text-xs outline-none focus:border-[#1f9d72] bg-white"
               />
               <datalist id="new-dose-options">
-                <option value="زيت" />
-                <option value="شامبو" />
-                <option value="كريم" />
-                <option value="عبوة" />
                 <option value="أقراص" />
                 <option value="كبسولات" />
+                <option value="زجاجة" />
                 <option value="شراب" />
+                <option value="شامبو" />
+                <option value="سبراي" />
+                <option value="بخاخ" />
+                <option value="زيت" />
+                <option value="كريم" />
+                <option value="عبوة" />
                 <option value="مرهم" />
                 <option value="نقط" />
               </datalist>
 
               <div className="flex items-center gap-1.5 flex-wrap mt-2">
                 <span className="text-[10px] text-gray-400 font-bold">إضافة سريعة:</span>
-                {['زيت', 'شامبو', 'كريم', 'عبوة', 'أقراص', 'شراب', 'مرهم'].map((item) => (
+                {['أقراص', 'كبسولات', 'زجاجة', 'شراب', 'شامبو', 'سبراي', 'بخاخ', 'زيت', 'كريم', 'مرهم'].map((item) => (
                   <button
                     key={item}
                     type="button"
-                    onClick={() => setNewDose(item)}
+                    onClick={() => handleQuickNewDose(item)}
                     className={`text-[10px] font-bold px-2 py-0.5 rounded-lg border transition-all cursor-pointer ${
                       newDose === item
                         ? 'bg-[#1f9d72] text-white border-[#1f9d72]'
@@ -1533,11 +1602,19 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                     const nameEn = rowDraft.nameEn !== undefined ? rowDraft.nameEn : med.nameEn || '';
                     const active = rowDraft.active !== undefined ? rowDraft.active : med.active || '';
                     const price = rowDraft.price !== undefined ? rowDraft.price : med.price || 0;
-                    const price2 = rowDraft.price2 !== undefined ? rowDraft.price2 : (med.price2 || med.stripPrice || (price > 0 ? Number((price / 2).toFixed(2)) : 0));
-                    const qty1 = rowDraft.qty1 !== undefined ? rowDraft.qty1 : med.qty1 || 0;
                     const unit1 = rowDraft.unit1 !== undefined ? rowDraft.unit1 : med.unit1 || 'علبة';
-                    const qty2 = rowDraft.qty2 !== undefined ? rowDraft.qty2 : med.qty2 || 0;
-                    const unit2 = rowDraft.unit2 !== undefined ? rowDraft.unit2 : med.unit2 || 'شريط';
+                    const isDivisible = isMedicineDivisibleIntoStrips({
+                      ...med,
+                      name,
+                      unit1,
+                      department: rowDraft.department !== undefined ? rowDraft.department : med.department
+                    });
+                    const price2 = isDivisible
+                      ? (rowDraft.price2 !== undefined ? rowDraft.price2 : (med.price2 || med.stripPrice || (price > 0 ? Number((price / 2).toFixed(2)) : 0)))
+                      : 0;
+                    const qty1 = rowDraft.qty1 !== undefined ? rowDraft.qty1 : med.qty1 || 0;
+                    const qty2 = isDivisible ? (rowDraft.qty2 !== undefined ? rowDraft.qty2 : med.qty2 || 0) : 0;
+                    const unit2 = isDivisible ? (rowDraft.unit2 !== undefined ? rowDraft.unit2 : med.unit2 || 'شريط') : '';
 
                     const totalStock = (qty1 || 0) + (qty2 || 0);
 
@@ -1729,25 +1806,29 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
                         {/* Strip Price */}
                         <td className="p-2.5">
-                          <div className="flex items-center gap-1">
-                            <input
-                              type="number"
-                              step="0.01"
-                              min={0}
-                              value={price2}
-                              readOnly={isReadOnly}
-                              onChange={(e) => {
-                                if (isReadOnly) return;
-                                const val = Number(e.target.value);
-                                handleCellChange(med.id, 'price2', val);
-                                handleCellChange(med.id, 'stripPrice', val);
-                              }}
-                              className={`w-full border border-gray-200 rounded-lg p-1.5 text-xs text-center font-bold text-[#0f766e] ${
-                                isReadOnly ? 'bg-gray-50/60 cursor-default' : 'bg-white'
-                              }`}
-                              title="سعر الشريط"
-                            />
-                          </div>
+                          {isDivisible ? (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="number"
+                                step="0.01"
+                                min={0}
+                                value={price2}
+                                readOnly={isReadOnly}
+                                onChange={(e) => {
+                                  if (isReadOnly) return;
+                                  const val = Number(e.target.value);
+                                  handleCellChange(med.id, 'price2', val);
+                                  handleCellChange(med.id, 'stripPrice', val);
+                                }}
+                                className={`w-full border border-gray-200 rounded-lg p-1.5 text-xs text-center font-bold text-[#0f766e] ${
+                                  isReadOnly ? 'bg-gray-50/60 cursor-default' : 'bg-white'
+                                }`}
+                                title="سعر الشريط"
+                              />
+                            </div>
+                          ) : (
+                            <span className="block text-center text-[11px] text-gray-400 font-medium">—</span>
+                          )}
                         </td>
 
                         {/* Qty 1 */}
@@ -1779,29 +1860,37 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
                         {/* Qty 2 */}
                         <td className="p-2.5">
-                          <input
-                            type="number"
-                            min={0}
-                            value={qty2}
-                            readOnly={isReadOnly}
-                            onChange={(e) => !isReadOnly && handleCellChange(med.id, 'qty2', Number(e.target.value))}
-                            className={`w-full border border-gray-200 rounded-lg p-1.5 text-xs text-center font-bold ${
-                              isReadOnly ? 'bg-gray-50/60 text-gray-800 cursor-default' : 'bg-white'
-                            }`}
-                          />
+                          {isDivisible ? (
+                            <input
+                              type="number"
+                              min={0}
+                              value={qty2}
+                              readOnly={isReadOnly}
+                              onChange={(e) => !isReadOnly && handleCellChange(med.id, 'qty2', Number(e.target.value))}
+                              className={`w-full border border-gray-200 rounded-lg p-1.5 text-xs text-center font-bold ${
+                                isReadOnly ? 'bg-gray-50/60 text-gray-800 cursor-default' : 'bg-white'
+                              }`}
+                            />
+                          ) : (
+                            <span className="block text-center text-[11px] text-gray-400 font-medium">—</span>
+                          )}
                         </td>
 
                         {/* Unit 2 */}
                         <td className="p-2.5">
-                          <input
-                            type="text"
-                            value={unit2}
-                            readOnly={isReadOnly}
-                            onChange={(e) => !isReadOnly && handleCellChange(med.id, 'unit2', e.target.value)}
-                            className={`w-full border border-gray-200 rounded-lg p-1.5 text-xs text-center ${
-                              isReadOnly ? 'bg-gray-50/60 text-gray-700 cursor-default' : 'bg-white'
-                            }`}
-                          />
+                          {isDivisible ? (
+                            <input
+                              type="text"
+                              value={unit2}
+                              readOnly={isReadOnly}
+                              onChange={(e) => !isReadOnly && handleCellChange(med.id, 'unit2', e.target.value)}
+                              className={`w-full border border-gray-200 rounded-lg p-1.5 text-xs text-center ${
+                                isReadOnly ? 'bg-gray-50/60 text-gray-700 cursor-default' : 'bg-white'
+                              }`}
+                            />
+                          ) : (
+                            <span className="block text-center text-[11px] text-gray-400 font-medium">—</span>
+                          )}
                         </td>
 
                         {/* Status */}

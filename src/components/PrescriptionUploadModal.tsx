@@ -18,7 +18,8 @@ import { Medicine, PrescriptionExtractedMedicine, CustomerProfile, AuthSession }
 import {
   analyzePrescriptionImage,
   matchPrescriptionWithInventory,
-  recordMissingMedicineRequest
+  recordMissingMedicineRequest,
+  isMedicineDivisibleIntoStrips
 } from '../services/api';
 
 interface PrescriptionUploadModalProps {
@@ -122,11 +123,16 @@ export const PrescriptionUploadModal: React.FC<PrescriptionUploadModalProps> = (
 
     // Pick box if available, otherwise strip
     let unitKey = 'box';
-    let unitLabel = 'علبة';
+    let unitLabel = med.unit1 || 'علبة';
     let price = med.boxPrice || med.price || 0;
     let stock = med.boxStock || med.qty1 || med.qty || 1;
 
-    if (item.selectedUnit === 'strip' && med.stripStock && med.stripStock > 0) {
+    if (
+      item.selectedUnit === 'strip' &&
+      isMedicineDivisibleIntoStrips(med) &&
+      med.stripStock &&
+      med.stripStock > 0
+    ) {
       unitKey = 'strip';
       unitLabel = 'شريط';
       price = med.stripPrice || med.price2 || (price / 2);
@@ -483,7 +489,7 @@ export const PrescriptionUploadModal: React.FC<PrescriptionUploadModalProps> = (
                               <span className="text-sm font-black text-[#0755b8]">
                                 {item.matchedMedicine.boxPrice || item.matchedMedicine.price} ج.م
                               </span>
-                              {item.matchedMedicine.stripPrice && (
+                              {isMedicineDivisibleIntoStrips(item.matchedMedicine) && (item.matchedMedicine.stripPrice || 0) > 0 && (
                                 <span className="text-[11px] text-gray-500 font-normal">
                                   (شريط: {item.matchedMedicine.stripPrice} ج.م)
                                 </span>
