@@ -26,6 +26,7 @@ interface ExcelImportModalProps {
 
 interface ColumnMapping {
   name: string;
+  nameEn: string;
   price: string;
   qty: string;
   active: string;
@@ -34,6 +35,73 @@ interface ColumnMapping {
   company: string;
   stripPrice: string;
 }
+
+interface ColumnStats {
+  nonEmptyCount: number;
+  numericRatio: number;
+  textRatio: number;
+  arabicRatio: number;
+  englishRatio: number;
+}
+
+const normalizeHeader = (c: string) =>
+  String(c || '')
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[\s_\-\/().:]/g, '')
+    .trim();
+
+const hasMeaningfulLetters = (val: unknown): boolean => {
+  const s = String(val ?? '').trim();
+  return /[a-zA-Z\u0600-\u06FF]{2,}/.test(s);
+};
+
+const isNumericLikeValue = (val: unknown): boolean => {
+  const s = String(val ?? '').trim();
+  if (!s) return true;
+  if (/[a-zA-Z\u0600-\u06FF]/.test(s)) return false;
+  return /^[0-9٠-٩.,\-\/+*#\s]+$/.test(s);
+};
+
+const isCodeOrNumericHeader = (n: string): boolean => {
+  if (!n) return true;
+  if (n.startsWith('__empty') || n.startsWith('column')) return true;
+  const hasNameWord =
+    n.includes('اسم') ||
+    n.includes('البيان') ||
+    n.includes('name') ||
+    n.includes('title') ||
+    n.includes('descr');
+  if (hasNameWord) return false;
+  return (
+    n === 'م' ||
+    n === 'no' ||
+    n === 'id' ||
+    n.includes('كود') ||
+    n.includes('رقم') ||
+    n.includes('مسلسل') ||
+    n.includes('باركود') ||
+    n.includes('سعر') ||
+    n.includes('كمي') ||
+    n.includes('رصيد') ||
+    n.includes('code') ||
+    n.includes('serial') ||
+    n.includes('barcode') ||
+    n.includes('ean') ||
+    n.includes('upc') ||
+    n.includes('price') ||
+    n.includes('qty') ||
+    n.includes('stock') ||
+    n.includes('count') ||
+    n.includes('itemid') ||
+    n.includes('itemno') ||
+    n.includes('productid') ||
+    n.includes('sku')
+  );
+};
 
 export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   isOpen,
@@ -44,8 +112,10 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   const [file, setFile] = useState<File | null>(null);
   const [headers, setHeaders] = useState<string[]>([]);
   const [rawRows, setRawRows] = useState<any[]>([]);
+  const [columnStats, setColumnStats] = useState<Record<string, ColumnStats>>({});
   const [columnMapping, setColumnMapping] = useState<ColumnMapping>({
     name: '',
+    nameEn: '',
     price: '',
     qty: '',
     active: '',
@@ -63,10 +133,47 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Smart detect column headers based on common Egyptian pharmacy software (Pharmacy, Yosr, Matrix, etc.)
-  const detectColumns = (cols: string[]) => {
+  const analyzeColumns = (cols: string[], rows: any[]): Record<string, ColumnStats> => {
+    const stats: Record<string, ColumnStats> = {};
+    const sample = rows.slice(0, 50);
+
+    cols.forEach((col) => {
+      let nonEmpty = 0;
+      let numeric = 0;
+      let text = 0;
+      let arabic = 0;
+      let english = 0;
+
+      for (const row of sample) {
+        const val = String(row[col] ?? '').trim();
+        if (!val) continue;
+        nonEmpty++;
+        if (isNumericLikeValue(val)) {
+          numeric++;
+        } else if (hasMeaningfulLetters(val)) {
+          text++;
+          if (/[\u0600-\u06FF]/.test(val)) arabic++;
+          if (/[a-zA-Z]{2,}/.test(val)) english++;
+        }
+      }
+
+      stats[col] = {
+        nonEmptyCount: nonEmpty,
+        numericRatio: nonEmpty > 0 ? numeric / nonEmpty : 0,
+        textRatio: nonEmpty > 0 ? text / nonEmpty : 0,
+        arabicRatio: nonEmpty > 0 ? arabic / nonEmpty : 0,
+        englishRatio: nonEmpty > 0 ? english / nonEmpty : 0
+      };
+    });
+
+    return stats;
+  };
+
+  // Smart detect column headers using both header keywords AND actual cell data types
+  const detectColumns = (cols: string[], rows: any[], statsMap: Record<string, ColumnStats>) => {
     const mapping: ColumnMapping = {
       name: '',
+      nameEn: '',
       price: '',
       qty: '',
       active: '',
@@ -76,53 +183,167 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       stripPrice: ''
     };
 
-    const normCol = (c: string) =>
-      c.toLowerCase().replace(/[\s_\-\/]/g, '').trim();
+    const isMostlyNumericCol = (col: string) => {
+      const s = statsMap[col];
+      return s && s.nonEmptyCount > 0 && s.numericRatio >= 0.6;
+    };
 
+    const isTextCol = (col: string) => {
+      const s = statsMap[col];
+      return s && s.nonEmptyCount > 0 && s.textRatio >= 0.4 && s.numericRatio < 0.6;
+    };
+
+    // Pass 1: Detect non-name metadata columns first (barcode, code, stripPrice, price, qty, active, company)
     cols.forEach((col) => {
-      const n = normCol(col);
+      const n = normalizeHeader(col);
 
-      // Name detection
-      if (!mapping.name && (n.includes('اسم') || n.includes('صنف') || n.includes('دواء') || n.includes('name') || n.includes('item') || n.includes('trade') || n.includes('descr') || n.includes('product'))) {
-        mapping.name = col;
-      }
-      // Price detection (سعر الجمهور / سعر البيع)
-      else if (!mapping.price && (n.includes('سعر') || n.includes('جمهور') || n.includes('بيع') || n.includes('price') || n.includes('rate') || n.includes('cost'))) {
+      if (!mapping.barcode && (n.includes('باركود') || n.includes('barcode') || n.includes('upc') || n.includes('ean'))) {
+        mapping.barcode = col;
+      } else if (
+        !mapping.code &&
+        (n.includes('كود') || n.includes('code') || n.includes('رقمالصنف') || n.includes('رقمالدواء') || n.includes('itemno') || n.includes('itemid') || n.includes('productid') || n === 'رقم' || n === 'م' || n === 'id' || n === 'sku')
+      ) {
+        mapping.code = col;
+      } else if (!mapping.stripPrice && (n.includes('سعرشريط') || n.includes('سعرالشريط') || (n.includes('شريط') && n.includes('سعر')) || n.includes('stripprice'))) {
+        mapping.stripPrice = col;
+      } else if (!mapping.price && (n.includes('سعر') || n.includes('جمهور') || n.includes('بيع') || n.includes('price') || n.includes('rate') || n.includes('cost'))) {
         if (!n.includes('شريط') && !n.includes('strip')) {
           mapping.price = col;
         }
-      }
-      // Strip price
-      else if (!mapping.stripPrice && (n.includes('سعرشريط') || n.includes('سعر_شريط') || (n.includes('شريط') && n.includes('سعر')) || n.includes('stripprice'))) {
-        mapping.stripPrice = col;
-      }
-      // Quantity / Stock detection
-      else if (!mapping.qty && (n.includes('كمي') || n.includes('رصيد') || n.includes('مخزن') || n.includes('عدد') || n.includes('qty') || n.includes('stock') || n.includes('balance') || n.includes('count'))) {
+      } else if (!mapping.qty && (n.includes('كمي') || n.includes('رصيد') || n.includes('مخزن') || n.includes('عدد') || n.includes('qty') || n.includes('stock') || n.includes('balance') || n.includes('count'))) {
         if (!n.includes('شريط') && !n.includes('strip')) {
           mapping.qty = col;
         }
-      }
-      // Barcode detection (ONLY true barcode keywords - NEVER 'شريط')
-      else if (!mapping.barcode && (n.includes('باركود') || n.includes('barcode') || n.includes('upc') || n.includes('ean') || n.includes('bar_code'))) {
-        mapping.barcode = col;
-      }
-      // Code detection
-      else if (!mapping.code && (n.includes('كود') || n.includes('code') || n.includes('id') || n.includes('رقم_الصنف') || n.includes('item_no'))) {
-        mapping.code = col;
-      }
-      // Active ingredient detection
-      else if (!mapping.active && (n.includes('ماده') || n.includes('فعال') || n.includes('active') || n.includes('generic') || n.includes('composition'))) {
+      } else if (!mapping.active && (n.includes('ماده') || n.includes('فعال') || n.includes('active') || n.includes('generic') || n.includes('composition') || n.includes('scientific'))) {
         mapping.active = col;
-      }
-      // Company / Manufacturer
-      else if (!mapping.company && (n.includes('شرك') || n.includes('مصنع') || n.includes('company') || n.includes('manufact') || n.includes('supplier'))) {
+      } else if (!mapping.company && (n.includes('شرك') || n.includes('مصنع') || n.includes('company') || n.includes('manufact') || n.includes('supplier'))) {
         mapping.company = col;
       }
     });
 
-    // Fallbacks if not auto-detected
-    if (!mapping.name && cols.length > 0) mapping.name = cols[0];
-    if (!mapping.price && cols.length > 1) mapping.price = cols[1];
+    // Pass 2: Detect Arabic / Primary Name column (NEVER pick a numeric/code/barcode column!)
+    let arNameCol = '';
+    let enNameCol = '';
+    let genericNameCol = '';
+
+    cols.forEach((col) => {
+      if (
+        col === mapping.code ||
+        col === mapping.barcode ||
+        col === mapping.price ||
+        col === mapping.stripPrice ||
+        col === mapping.qty ||
+        col === mapping.active ||
+        col === mapping.company
+      ) {
+        return;
+      }
+      if (isMostlyNumericCol(col)) return;
+
+      const n = normalizeHeader(col);
+      if (isCodeOrNumericHeader(n)) return;
+
+      const looksLikeEnglishHeader =
+        n.includes('انجليزي') ||
+        n.includes('انجلش') ||
+        n.includes('english') ||
+        n.includes('latin') ||
+        n.includes('اجنبي') ||
+        n === 'nameen' ||
+        n === 'enname' ||
+        n === 'tradenameen' ||
+        n === 'en';
+
+      const looksLikeArabicHeader =
+        n.includes('عربي') ||
+        n.includes('arabic') ||
+        n === 'namear' ||
+        n === 'arname' ||
+        n === 'ar';
+
+      const looksLikeNameHeader =
+        n.includes('اسم') ||
+        n.includes('البيان') ||
+        n.includes('تجاري') ||
+        n.includes('الصنف') ||
+        n.includes('الدواء') ||
+        n.includes('name') ||
+        n.includes('trade') ||
+        n.includes('descr') ||
+        n.includes('product') ||
+        n.includes('drug') ||
+        n.includes('item');
+
+      if (looksLikeArabicHeader && !arNameCol) {
+        arNameCol = col;
+      } else if (looksLikeEnglishHeader && !enNameCol) {
+        enNameCol = col;
+      } else if (looksLikeNameHeader) {
+        if (!genericNameCol) genericNameCol = col;
+        else if (!enNameCol && (statsMap[col]?.englishRatio ?? 0) > (statsMap[col]?.arabicRatio ?? 0)) {
+          enNameCol = col;
+        }
+      }
+    });
+
+    mapping.name = arNameCol || genericNameCol || enNameCol || '';
+    mapping.nameEn = enNameCol && enNameCol !== mapping.name ? enNameCol : '';
+
+    // Pass 3: Data-driven fallback if header keywords didn't detect a text name column
+    if (!mapping.name) {
+      const candidateTextCols = cols.filter(
+        (col) =>
+          col !== mapping.code &&
+          col !== mapping.barcode &&
+          col !== mapping.price &&
+          col !== mapping.stripPrice &&
+          col !== mapping.qty &&
+          col !== mapping.active &&
+          col !== mapping.company &&
+          isTextCol(col)
+      );
+
+      // Prefer Arabic text column first, otherwise any non-numeric text column
+      const bestAr = candidateTextCols.find((col) => (statsMap[col]?.arabicRatio ?? 0) >= 0.4);
+      mapping.name = bestAr || candidateTextCols[0] || '';
+    }
+
+    // Detect secondary English column by cell content if still unset
+    if (mapping.name && !mapping.nameEn) {
+      const mainStats = statsMap[mapping.name];
+      if (mainStats && mainStats.arabicRatio >= 0.4) {
+        const secondEn = cols.find(
+          (col) =>
+            col !== mapping.name &&
+            col !== mapping.code &&
+            col !== mapping.barcode &&
+            col !== mapping.price &&
+            col !== mapping.stripPrice &&
+            col !== mapping.qty &&
+            col !== mapping.active &&
+            col !== mapping.company &&
+            isTextCol(col) &&
+            (statsMap[col]?.englishRatio ?? 0) >= 0.5 &&
+            (statsMap[col]?.arabicRatio ?? 0) < 0.25
+        );
+        if (secondEn) mapping.nameEn = secondEn;
+      }
+    }
+
+    // Price fallback: numeric column that isn't code, barcode, or qty
+    if (!mapping.price) {
+      const candidatePrice = cols.find(
+        (col) =>
+          col !== mapping.name &&
+          col !== mapping.nameEn &&
+          col !== mapping.code &&
+          col !== mapping.barcode &&
+          col !== mapping.qty &&
+          isMostlyNumericCol(col)
+      );
+      if (candidatePrice) mapping.price = candidatePrice;
+      else if (cols.length > 1) mapping.price = cols.find((c) => c !== mapping.name) || cols[1];
+    }
 
     setColumnMapping(mapping);
   };
@@ -156,18 +377,100 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         }
 
         const worksheet = workbook.Sheets[sheetName];
-        const json: any[] = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+        const matrix = XLSX.utils.sheet_to_json<any[]>(worksheet, { header: 1, defval: '' });
 
-        if (!json || json.length === 0) {
+        if (!matrix || matrix.length === 0) {
           throw new Error('شيت الإكسيل فارغ ولا يحتوي على صفوف بيانات.');
         }
 
-        const firstRow = json[0];
-        const extractedHeaders = Object.keys(firstRow);
+        // Find the true header row in the first 15 rows (handles title/banner rows above the table)
+        let headerRowIdx = 0;
+        let bestScore = -1;
+        const scanLimit = Math.min(15, matrix.length);
+
+        for (let r = 0; r < scanLimit; r++) {
+          const rowArr = Array.isArray(matrix[r]) ? matrix[r] : [];
+          const nonEmptyCells = rowArr.map((v) => String(v ?? '').trim()).filter(Boolean);
+          if (nonEmptyCells.length < 2) continue;
+
+          let score = 0;
+          let textHeaderCount = 0;
+          for (const cell of nonEmptyCells) {
+            if (!isNumericLikeValue(cell)) textHeaderCount++;
+            const n = normalizeHeader(cell);
+            if (
+              n.includes('اسم') ||
+              n.includes('صنف') ||
+              n.includes('دواء') ||
+              n.includes('سعر') ||
+              n.includes('جمهور') ||
+              n.includes('كمي') ||
+              n.includes('رصيد') ||
+              n.includes('كود') ||
+              n.includes('باركود') ||
+              n.includes('عربي') ||
+              n.includes('انجليزي') ||
+              n.includes('name') ||
+              n.includes('price') ||
+              n.includes('qty') ||
+              n.includes('stock') ||
+              n.includes('code') ||
+              n.includes('barcode') ||
+              n.includes('arabic') ||
+              n.includes('english')
+            ) {
+              score += 10;
+            }
+          }
+          score += textHeaderCount * 2;
+          if (score > bestScore) {
+            bestScore = score;
+            headerRowIdx = r;
+          }
+        }
+
+        const headerRow = Array.isArray(matrix[headerRowIdx]) ? matrix[headerRowIdx] : [];
+        const usedNames = new Map<string, number>();
+        const colEntries: { index: number; header: string }[] = [];
+
+        headerRow.forEach((cell, colIdx) => {
+          const rawHeader = String(cell ?? '').trim();
+          const hasDataBelow = matrix
+            .slice(headerRowIdx + 1, headerRowIdx + 15)
+            .some((r) => Array.isArray(r) && String(r[colIdx] ?? '').trim() !== '');
+          if (!rawHeader && !hasDataBelow) return;
+
+          const baseName = rawHeader || `عمود ${colIdx + 1}`;
+          const count = (usedNames.get(baseName) || 0) + 1;
+          usedNames.set(baseName, count);
+          const finalHeader = count > 1 ? `${baseName} (${count})` : baseName;
+          colEntries.push({ index: colIdx, header: finalHeader });
+        });
+
+        const json: any[] = [];
+        for (let r = headerRowIdx + 1; r < matrix.length; r++) {
+          const rowArr = Array.isArray(matrix[r]) ? matrix[r] : [];
+          const rowObj: Record<string, any> = {};
+          let hasAnyValue = false;
+          for (const { index, header } of colEntries) {
+            const val = rowArr[index] ?? '';
+            if (String(val).trim() !== '') hasAnyValue = true;
+            rowObj[header] = val;
+          }
+          if (hasAnyValue) json.push(rowObj);
+        }
+
+        if (json.length === 0 || colEntries.length === 0) {
+          throw new Error('شيت الإكسيل فارغ ولا يحتوي على صفوف بيانات.');
+        }
+
+        const extractedHeaders = colEntries.map((c) => c.header);
+        const statsMap = analyzeColumns(extractedHeaders, json);
 
         setHeaders(extractedHeaders);
         setRawRows(json);
-        detectColumns(extractedHeaders);
+        setColumnStats(statsMap);
+        detectColumns(extractedHeaders, json, statsMap);
         setStep('mapping');
       } catch (err: any) {
         console.error('Excel parse error:', err);
@@ -187,21 +490,57 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
   // Convert raw Excel rows to valid Medicine objects without losing any row
   const getMappedMedicines = (): Medicine[] => {
+    const excludedFallbackCols = new Set(
+      [
+        columnMapping.price,
+        columnMapping.qty,
+        columnMapping.barcode,
+        columnMapping.code,
+        columnMapping.stripPrice,
+        columnMapping.company
+      ].filter(Boolean)
+    );
+
     return rawRows
       .map((row, idx) => {
-        // 1. Medicine Name detection with multi-column fallback
-        let nameVal = String(row[columnMapping.name] || '').trim();
-        if (!nameVal) {
-          // If the mapped column was empty for this specific row, search other columns
-          for (const h of headers) {
-            const candidate = String(row[h] || '').trim();
-            if (candidate && isNaN(Number(candidate)) && candidate.length >= 2 && !candidate.startsWith('http') && candidate !== 'null' && candidate !== 'undefined') {
-              nameVal = candidate;
-              break;
+        // 1. Medicine Name detection (never accept pure numeric code/ID when a real text name column exists)
+        let primaryVal = columnMapping.name ? String(row[columnMapping.name] ?? '').trim() : '';
+        let secondaryEnVal = columnMapping.nameEn ? String(row[columnMapping.nameEn] ?? '').trim() : '';
+
+        if (isNumericLikeValue(secondaryEnVal)) {
+          secondaryEnVal = '';
+        }
+
+        if (!primaryVal || isNumericLikeValue(primaryVal)) {
+          if (secondaryEnVal && hasMeaningfulLetters(secondaryEnVal)) {
+            primaryVal = secondaryEnVal;
+            secondaryEnVal = '';
+          } else {
+            for (const h of headers) {
+              if (excludedFallbackCols.has(h) || h === columnMapping.active) continue;
+              const candidate = String(row[h] ?? '').trim();
+              if (
+                candidate &&
+                hasMeaningfulLetters(candidate) &&
+                !isNumericLikeValue(candidate) &&
+                !candidate.startsWith('http') &&
+                !['null', 'undefined', 'n/a'].includes(candidate.toLowerCase())
+              ) {
+                primaryVal = candidate;
+                break;
+              }
             }
           }
         }
-        if (!nameVal) return null; // Skip only empty spacer or blank footer rows
+
+        // Skip empty rows or footer total rows like "الإجمالي" without valid name
+        if (!primaryVal || (isNumericLikeValue(primaryVal) && !secondaryEnVal)) {
+          return null;
+        }
+        const normPrimary = normalizeHeader(primaryVal);
+        if (normPrimary === 'الاجمالي' || normPrimary === 'المجموع' || normPrimary === 'total') {
+          return null;
+        }
 
         // 2. Price parsing
         const rawPriceStr = String(row[columnMapping.price] || '0');
@@ -241,11 +580,29 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         const activeVal = columnMapping.active ? String(row[columnMapping.active] || '').trim() : '';
         const companyVal = columnMapping.company ? String(row[columnMapping.company] || '').trim() : '';
 
-        // Auto split Arabic/English if separated by dash or slash
-        let nameAr = nameVal;
+        // 7. Combine Arabic & English names properly
+        let nameVal = primaryVal;
+        let nameAr = primaryVal;
         let nameEn = '';
-        if (/[a-zA-Z]/.test(nameVal) && /[\u0600-\u06FF]/.test(nameVal)) {
-          const parts = nameVal.split(/[-–—/|]/);
+
+        if (secondaryEnVal && secondaryEnVal !== primaryVal) {
+          const primaryHasAr = /[\u0600-\u06FF]/.test(primaryVal);
+          const secondaryHasAr = /[\u0600-\u06FF]/.test(secondaryEnVal);
+          if (primaryHasAr && !secondaryHasAr) {
+            nameAr = primaryVal;
+            nameEn = secondaryEnVal;
+            nameVal = primaryVal;
+          } else if (!primaryHasAr && secondaryHasAr) {
+            nameAr = secondaryEnVal;
+            nameEn = primaryVal;
+            nameVal = secondaryEnVal;
+          } else {
+            nameAr = primaryVal;
+            nameEn = secondaryEnVal;
+            nameVal = primaryVal;
+          }
+        } else if (/[a-zA-Z]/.test(primaryVal) && /[\u0600-\u06FF]/.test(primaryVal)) {
+          const parts = primaryVal.split(/[-–—/|]/);
           if (parts.length >= 2) {
             const p1 = parts[0].trim();
             const p2 = parts[1].trim();
@@ -257,8 +614,8 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
               nameAr = p2;
             }
           }
-        } else if (/[a-zA-Z]/.test(nameVal) && !/[\u0600-\u06FF]/.test(nameVal)) {
-          nameEn = nameVal;
+        } else if (/[a-zA-Z]/.test(primaryVal) && !/[\u0600-\u06FF]/.test(primaryVal)) {
+          nameEn = primaryVal;
         }
 
         // Guaranteed unique ID for every single row
@@ -381,6 +738,11 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     XLSX.utils.book_append_sheet(wb, ws, 'مخزون_الأدوية');
     XLSX.writeFile(wb, 'نموذج_مخزون_صيدلية_هبه.xlsx');
   };
+
+  const selectedNameIsMostlyNumeric =
+    Boolean(columnMapping.name) &&
+    (columnStats[columnMapping.name]?.nonEmptyCount ?? 0) > 0 &&
+    (columnStats[columnMapping.name]?.numericRatio ?? 0) >= 0.5;
 
   const previewMedicines = step === 'preview' || step === 'mapping' ? getMappedMedicines().slice(0, 5) : [];
 
@@ -508,18 +870,48 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                   قمنا بتحديد الأعمدة تلقائياً، ويمكنك تعديلها إذا كانت أسماء الأعمدة في شيتك مختلفة:
                 </p>
 
+                {selectedNameIsMostlyNumeric && (
+                  <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-[11px] font-bold text-amber-900 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+                    <span>
+                      تنبيه: العمود المختار لاسم الدواء يحتوي على أرقام (مثل كود الصنف). يرجى اختيار عمود الأسماء النصية من القائمة بالأسفل.
+                    </span>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   {/* Name column */}
                   <div>
                     <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                      عمود اسم الدواء <span className="text-rose-500">*</span>
+                      عمود اسم الدواء (عربي / رئيسي) <span className="text-rose-500">*</span>
                     </label>
                     <select
                       value={columnMapping.name}
                       onChange={(e) => setColumnMapping({ ...columnMapping, name: e.target.value })}
-                      className="w-full text-xs border border-gray-300 rounded-xl px-2.5 py-2 bg-white outline-none focus:border-emerald-500 font-bold"
+                      className={`w-full text-xs border rounded-xl px-2.5 py-2 bg-white outline-none focus:border-emerald-500 font-bold ${
+                        selectedNameIsMostlyNumeric ? 'border-amber-400 bg-amber-50' : 'border-gray-300'
+                      }`}
                     >
                       <option value="">-- اختر عمود الاسم --</option>
+                      {headers.map((h) => (
+                        <option key={h} value={h}>
+                          {h}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* English Name column */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                      عمود الاسم الإنجليزي <span className="text-[10px] font-normal text-gray-400">(اختياري إذا كان منفصلاً)</span>
+                    </label>
+                    <select
+                      value={columnMapping.nameEn}
+                      onChange={(e) => setColumnMapping({ ...columnMapping, nameEn: e.target.value })}
+                      className="w-full text-xs border border-gray-300 rounded-xl px-2.5 py-2 bg-white outline-none focus:border-emerald-500"
+                    >
+                      <option value="">-- اختياري / في نفس عمود الاسم --</option>
                       {headers.map((h) => (
                         <option key={h} value={h}>
                           {h}
@@ -558,6 +950,25 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                       className="w-full text-xs border border-gray-300 rounded-xl px-2.5 py-2 bg-white outline-none focus:border-emerald-500"
                     >
                       <option value="">-- اختياري (افتراضي: 5 علب) --</option>
+                      {headers.map((h) => (
+                        <option key={h} value={h}>
+                          {h}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Code column */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                      عمود كود الصنف <span className="text-[10px] font-normal text-gray-400">(الأرقام)</span>
+                    </label>
+                    <select
+                      value={columnMapping.code}
+                      onChange={(e) => setColumnMapping({ ...columnMapping, code: e.target.value })}
+                      className="w-full text-xs border border-gray-300 rounded-xl px-2.5 py-2 bg-white outline-none focus:border-emerald-500"
+                    >
+                      <option value="">-- اختياري --</option>
                       {headers.map((h) => (
                         <option key={h} value={h}>
                           {h}
@@ -693,7 +1104,12 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                         const hasStrip = isMedicineDivisibleIntoStrips(m);
                         return (
                           <tr key={i} className="hover:bg-gray-50">
-                            <td className="p-2 font-bold text-gray-900">{m.name}</td>
+                            <td className="p-2 font-bold text-gray-900">
+                              <div>{m.name}</div>
+                              {m.nameEn && m.nameEn !== m.name && (
+                                <div className="text-[10px] font-normal text-gray-500" dir="ltr">{m.nameEn}</div>
+                              )}
+                            </td>
                             <td className="p-2">
                               <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${badge.className}`}>
                                 <span>{badge.icon}</span>
